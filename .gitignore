@@ -40,3 +40,9 @@ yarn-error.log*
 # Firebase hosting cache
 .firebase/hosting.*.cache
 finance-nlp/
+
+# Local Claude Code tooling — skills caches and install lockfile.
+# Machine-local, hundreds of files, not project source.
+.claude/
+.agents/
+skills-lock.json

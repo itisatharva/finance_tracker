@@ -1,60 +1,134 @@
 rules_version = '2';
+
+/*
+  Finance Tracker — Firestore security rules.
+
+  THIS FILE IS THE ONLY TRUST BOUNDARY IN THE APPLICATION.
+  There is no backend. The browser writes to Firestore directly, so every
+  constraint the product relies on must be enforced here. Client-side checks in
+  public/domain.js are a UX affordance; they can be bypassed entirely by using
+  the SDK or the console.
+
+  Before 2026-12-19 these rules validated ONLY ownership (ROADMAP SEC-7/FS-2).
+  An authenticated user could write `amount` as a string, a negative number, or
+  a megabyte of text into `description` — which is also how the XSS sinks fixed
+  in Phase 2 could be re-armed past the UI's own constraints — and could store
+  unbounded documents billed to the project owner.
+
+  LIMITS BELOW MIRROR public/domain.js. Change both together;
+  test/domain.test.mjs asserts they stay in sync.
+
+  Deployment note: rules are schema for a schemaless store. Deploying stricter
+  rules does NOT migrate or delete existing documents — pre-existing rows that
+  violate these constraints remain readable and deletable, but can no longer be
+  re-written unchanged. See docs/internal/DATABASE.md § "Rules as migration".
+*/
+
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // ── Helper: only the authenticated owner can access their data ──────────
+    // ── Ownership ────────────────────────────────────────────────────────────
     function isOwner(userId) {
       return request.auth != null && request.auth.uid == userId;
     }
 
+    // ── Limits (mirror of domain.js LIMITS) ──────────────────────────────────
+    function amountMin()       { return 0.01; }
+    function amountMax()       { return 1000000000000; }  // 1e12
+    function categoryMax()     { return 64; }
+    function descriptionMax()  { return 500; }
+    function accountNameMax()  { return 64; }
+    function pendingNameMax()  { return 100; }
+
+    // ── Primitives ───────────────────────────────────────────────────────────
+    function isMoney(v) {
+      return v is number && v >= amountMin() && v <= amountMax();
+    }
+    function isBoundedString(v, maxLen) {
+      return v is string && v.size() > 0 && v.size() <= maxLen;
+    }
+    // Firestore Timestamps arrive as `timestamp`; serverTimestamp() sentinels
+    // are resolved before rules evaluate, so both are checked the same way.
+    function isTime(v) { return v is timestamp; }
+
+    function has(data, field) { return field in data.keys(); }
+
     match /users/{userId} {
 
-      // ── NEW: Multi-account system ─────────────────────────────────────────
-      // Migration marker (written once during migration, then read-only)
+      // ── Per-user metadata ────────────────────────────────────────────────
+      // The legacy-migration blocks that lived here were removed with
+      // migrateLegacyData() (ROADMAP DATA-2, owner decision D2).
       match /meta/{doc} {
-        allow read, write: if isOwner(userId);
+        allow read: if isOwner(userId);
+        allow write: if isOwner(userId)
+                     && request.resource.data.keys().hasOnly(
+                          ['migrated', 'mainAccountId', 'migratedAt']);
       }
 
-      // Account documents (name, createdAt, isDefault)
       match /accounts/{accountId} {
-        allow read, write: if isOwner(userId);
+        allow read, delete: if isOwner(userId);
+        allow create, update: if isOwner(userId)
+          && request.resource.data.keys().hasOnly(['name', 'createdAt', 'isDefault'])
+          && isBoundedString(request.resource.data.name, accountNameMax())
+          && (!has(request.resource.data, 'createdAt') || isTime(request.resource.data.createdAt))
+          && (!has(request.resource.data, 'isDefault') || request.resource.data.isDefault is bool);
 
-        // Per-account categories
+        // ── Categories ───────────────────────────────────────────────────
+        // The arrays' individual entries cannot be deeply validated in rules
+        // (no iteration), so size is bounded instead. Entry shape is enforced
+        // client-side by domain.js and by the escaping helpers on render.
         match /categories/{doc} {
-          allow read, write: if isOwner(userId);
+          allow read, delete: if isOwner(userId);
+          allow create, update: if isOwner(userId)
+            && request.resource.data.keys().hasOnly(
+                 ['income', 'expense', 'updatedAt', 'createdAt', 'migratedAt', 'setupCompleted'])
+            && request.resource.data.income is list
+            && request.resource.data.expense is list
+            && request.resource.data.income.size() <= 100
+            && request.resource.data.expense.size() <= 100;
         }
 
-        // Per-account general settings (startingBalance, etc.)
+        // ── Settings ─────────────────────────────────────────────────────
         match /settings/{doc} {
-          allow read, write: if isOwner(userId);
+          allow read, delete: if isOwner(userId);
+          allow create, update: if isOwner(userId)
+            && request.resource.data.keys().hasOnly(
+                 ['startingBalance', 'updatedAt', 'createdAt', 'migratedAt'])
+            && request.resource.data.startingBalance is number
+            && request.resource.data.startingBalance >= -amountMax()
+            && request.resource.data.startingBalance <= amountMax();
         }
 
-        // Per-account transactions
+        // ── Transactions ─────────────────────────────────────────────────
+        // Accepted writers: manual add, NLP "Log all", CSV import, the two
+        // edit paths (merge), and the undo restore (full setDoc, which may
+        // carry createdAt/updatedAt from the pre-delete snapshot).
         match /transactions/{transactionId} {
-          allow read, write: if isOwner(userId);
+          allow read, delete: if isOwner(userId);
+          allow create, update: if isOwner(userId)
+            && request.resource.data.keys().hasOnly(
+                 ['type', 'category', 'amount', 'description',
+                  'selectedDate', 'createdAt', 'updatedAt', 'migratedAt'])
+            && request.resource.data.type in ['income', 'expense']
+            && isBoundedString(request.resource.data.category, categoryMax())
+            && isMoney(request.resource.data.amount)
+            && request.resource.data.description is string
+            && request.resource.data.description.size() <= descriptionMax()
+            && isTime(request.resource.data.selectedDate)
+            && (!has(request.resource.data, 'createdAt') || isTime(request.resource.data.createdAt))
+            && (!has(request.resource.data, 'updatedAt') || isTime(request.resource.data.updatedAt));
         }
 
-        // Per-account pending amounts
+        // ── Pending amounts ──────────────────────────────────────────────
         match /pending/{pendingId} {
-          allow read, write: if isOwner(userId);
+          allow read, delete: if isOwner(userId);
+          allow create, update: if isOwner(userId)
+            && request.resource.data.keys().hasOnly(['name', 'amount', 'createdAt', 'migratedAt'])
+            && isBoundedString(request.resource.data.name, pendingNameMax())
+            && isMoney(request.resource.data.amount)
+            && (!has(request.resource.data, 'createdAt') || isTime(request.resource.data.createdAt));
         }
       }
-
-      // ── LEGACY paths — kept for the one-time migration read ──────────────
-      // migrateLegacyData() reads these once, then the app never writes here again.
-      // Safe to keep: isOwner() guard is still enforced.
-      match /transactions/{transactionId} {
-        allow read, write: if isOwner(userId);
-      }
-
-      match /settings/{setting} {
-        allow read, write: if isOwner(userId);
-      }
-
-      match /pending/{pendingId} {
-        allow read, write: if isOwner(userId);
-      }
-
     }
   }
 }

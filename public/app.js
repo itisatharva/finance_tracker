@@ -44,9 +44,39 @@ function settDocRef()   { return window.doc(window.db, 'users', uid, 'accounts',
 function acctColRef()   { return window.collection(window.db, 'users', uid, 'accounts'); }
 function acctDocRef(id) { return window.doc(window.db, 'users', uid, 'accounts', id); }
 
-function _once(q) {
+/* LEAK-1 + DATA-3.
+   Two defects, both in these four lines:
+     LEAK-1 — the unsubscribe ran only on the success path. The error callback
+       was `rej` itself, so any permission/network error left the snapshot
+       listener subscribed forever.
+     DATA-3 — metadata.fromCache was never read anywhere in the codebase. A
+       first snapshot served from a cold local cache looks identical to "the
+       server says this collection is empty". initAccounts(), renameAccount()
+       and _deleteAccount() all rely on _once, so a cache-empty read could
+       mis-read the account list.
+   Now: always unsubscribe, and ignore an empty cached snapshot once while
+   waiting for the server to confirm. */
+function _once(q, { allowCached = false } = {}) {
   return new Promise((res, rej) => {
-    const u = window.onSnapshot(q, s => { u(); res(s); }, rej);
+    let u = null;
+    let settled = false;
+    const done = (fn, v) => {
+      if (settled) return;
+      settled = true;
+      if (typeof u === 'function') u();
+      fn(v);
+    };
+    u = window.onSnapshot(
+      q,
+      s => {
+        // An empty snapshot from cache is not evidence of absence — wait for
+        // the server round-trip. A non-empty cached snapshot is trustworthy.
+        if (!allowCached && s.metadata && s.metadata.fromCache && s.empty) return;
+        done(res, s);
+      },
+      e => done(rej, e)
+    );
+    if (settled && typeof u === 'function') u();   // resolved synchronously
   });
 }
 
@@ -171,6 +201,7 @@ window.firebaseReady.then(async () => {
     localStorage.setItem('ft_uid', user.uid); // record active session
     uid = user.uid;
     document.body.classList.remove('auth-pending');
+    wireRoleButtons();   // A11Y-3: make role=button elements keyboard-operable
     // Tear down any previous account listener from a prior auth session
     if (_unsubAccounts) { _unsubAccounts(); _unsubAccounts = null; }
     isFirstLoad = true;
@@ -189,6 +220,13 @@ window.firebaseReady.then(async () => {
         renderStats();
         renderTxList();
         setTimeout(hideLoader, 80);
+        // LEAK-2(b): one-shot slot set by switchAccount(), consumed here.
+        // Replaces the monkey-patch chain that could never fully unwind.
+        if (window._onAllDataLoadedOnce) {
+          const cb = window._onAllDataLoadedOnce;
+          window._onAllDataLoadedOnce = null;
+          try { cb(); } catch (e) { Log.error('render', 'onAllDataLoaded callback threw', { error: e }); }
+        }
       }
     };
 
@@ -302,6 +340,166 @@ function fmt(n) {
   return result;
 }
 function vibrate() { if (navigator.vibrate) navigator.vibrate(40); }
+/* FRAG-1: these seven listeners were wired at module top level with no null
+   guard, so renaming a single id in index.html threw at parse time and the app
+   never booted at all. on() degrades to a console warning instead. */
+/* A11Y-3: three stat cards carried role="button" tabindex="0" but had only
+   an onclick handler, so they were focusable and announced as buttons yet
+   Enter/Space did nothing. Their accessible name also came from their content
+   ("Monthly Income ₹12,345") while the action is "add a transaction", so the
+   name did not describe the action (WCAG 2.4.6). Both fixed here rather than
+   in markup, so the fix covers any future role="button" element too. */
+/* ═══ OVERLAY CONTROLLER (A11Y-5) ═══════════════════════════════════════════
+   The app has 13 overlays opened and closed by a dozen different functions.
+   None of them trapped focus, restored focus, or handled Escape — only the
+   transaction-detail panel had an Escape handler. So tabbing from an open
+   sheet walked into the page behind it, and closing any overlay dropped focus
+   to <body>, losing the user's place entirely.
+
+   Rather than refactor twelve open/close functions (which would risk the
+   carefully tuned sheet animations), this observes the class changes they
+   already make and layers the missing behaviour on top. One place to reason
+   about, and no existing call site changes.                                 */
+(function initOverlayController() {
+  /* [trigger, panel] — the class flips on the BACKDROP, not the panel, so the
+     observer must watch the backdrop while focus is trapped inside the panel.
+     The first version of this controller watched the panels and therefore
+     never fired at all for any sheet. Caught by driving the real UI; no static
+     check could have seen it. */
+  const OVERLAYS = [
+    ['#addTxSheetBg',      '#addTxSheet'],
+    ['#pendingSheetBg',    '#pendingSheet'],
+    ['#importPanelBg',     '#importPanel'],
+    ['#txDetailBg',        '#txDetailPanel'],
+    ['#acctSwitcherBg',    '#acctSwitcherPanel'],
+    ['#settingsDrawer',    '#settingsDrawer'],
+    ['#editModalBg',       '#editModalBg'],
+    ['#catsModalBg',       '#catsModalBg'],
+    ['#changePwdBackdrop', '#changePwdBackdrop'],
+    ['#firstAccountModal', '#firstAccountModal'],
+    ['#newAccountModal',   '#newAccountModal'],
+    ['#renameAccountModal','#renameAccountModal'],
+    ['#catSuggestionModal','#catSuggestionModal'],
+  ];
+  const FOCUSABLE = [
+    'a[href]', 'button:not([disabled])', 'input:not([disabled]):not([type="hidden"])',
+    'select:not([disabled])', 'textarea:not([disabled])', '[tabindex]:not([tabindex="-1"])',
+  ].join(',');
+
+  let lastFocused = null;
+  let current = null;
+
+  const isOpen = (el) => el && (el.classList.contains('open') || el.classList.contains('show'));
+
+  function topMostOpen() {
+    // Later in the list wins only if genuinely open; z-index is not reliable
+    // here because several overlays share a stacking value.
+    let found = null;
+    for (const [trigSel, panelSel] of OVERLAYS) {
+      const trig = document.querySelector(trigSel);
+      if (isOpen(trig)) found = document.querySelector(panelSel) || trig;
+    }
+    return found;
+  }
+
+  function focusablesIn(el) {
+    return Array.from(el.querySelectorAll(FOCUSABLE))
+      .filter(n => n.offsetParent !== null || n === document.activeElement);
+  }
+
+  function onOpen(el) {
+    lastFocused = document.activeElement;
+    current = el;
+    // Move focus into the overlay so a screen reader announces it and the
+    // trap below has something to anchor to.
+    const f = focusablesIn(el);
+    const target = el.querySelector('[autofocus]') || f[0] || el;
+    if (target && target.focus) {
+      // Defer past the opening transition so focus does not fight the animation.
+      setTimeout(() => { try { target.focus({ preventScroll: true }); } catch (_) {} }, 60);
+    }
+  }
+
+  function onClose() {
+    current = null;
+    const back = lastFocused;
+    lastFocused = null;
+    if (back && document.contains(back) && back.focus) {
+      setTimeout(() => { try { back.focus({ preventScroll: true }); } catch (_) {} }, 0);
+    }
+  }
+
+  // Detect open/close by watching the class attribute the existing code sets.
+  const mo = new MutationObserver(() => {
+    const open = topMostOpen();
+    if (open && open !== current) onOpen(open);
+    else if (!open && current) onClose();
+  });
+  OVERLAYS.forEach(([trigSel]) => {
+    const el = document.querySelector(trigSel);
+    if (el) mo.observe(el, { attributes: true, attributeFilter: ['class'] });
+  });
+
+  // Escape closes the top-most overlay. Each overlay keeps its own close
+  // function where one exists, so animations and cleanup still run.
+  const CLOSERS = {
+    addTxSheet:        () => window.closeAddTxSheet && window.closeAddTxSheet(),
+    pendingSheet:      () => window.closePendingSheet && window.closePendingSheet(),
+    importPanel:       () => window.closeImport && window.closeImport(),
+    acctSwitcherPanel: () => window.closeAccountSwitcher && window.closeAccountSwitcher(),
+    editModalBg:       () => window.closeEditModal && window.closeEditModal(),
+    catsModalBg:       () => window.closeCatsModal && window.closeCatsModal(),
+    newAccountModal:   () => window.closeNewAccountModal && window.closeNewAccountModal(),
+    renameAccountModal:() => window.closeRenameAccountModal && window.closeRenameAccountModal(),
+  };
+
+  document.addEventListener('keydown', (e) => {
+    const open = topMostOpen();
+    if (!open) return;
+
+    if (e.key === 'Escape') {
+      // The first-account modal is deliberately not escapable: the app has no
+      // usable state until an account exists.
+      if (open.id === 'firstAccountModal') return;
+      e.preventDefault();
+      const pair = OVERLAYS.find(([, pSel]) => pSel === '#' + open.id);
+      const trig = pair ? document.querySelector(pair[0]) : open;
+      const fn = CLOSERS[open.id] || (trig && CLOSERS[trig.id]);
+      if (fn) fn();
+      else if (trig) { trig.classList.remove('open', 'show'); document.body.style.overflow = ''; }
+      return;
+    }
+
+    if (e.key === 'Tab') {
+      const f = focusablesIn(open);
+      if (!f.length) return;
+      const first = f[0], last = f[f.length - 1];
+      if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+    }
+  });
+})();
+
+function wireRoleButtons() {
+  document.querySelectorAll('[role="button"][tabindex="0"]').forEach((el) => {
+    if (el.dataset.kbWired) return;
+    el.dataset.kbWired = '1';
+    el.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); el.click(); }
+    });
+    // Prefer the authored title as the accessible name over the card's numbers.
+    if (el.title && !el.getAttribute('aria-label')) el.setAttribute('aria-label', el.title);
+  });
+}
+window.wireRoleButtons = wireRoleButtons;
+
+function on(id, evt, fn) {
+  const el = document.getElementById(id);
+  if (!el) { Log.warn('wiring', '#' + id + ' not found; handler not attached', { event: evt }); return null; }
+  el.addEventListener(evt, fn);
+  return el;
+}
+
 function esc(s) {
   return String(s == null ? '' : s)
     .replace(/&/g, '&amp;')
@@ -490,7 +688,7 @@ function wireSettingsDrawer() {
   const btnExportCSV = document.getElementById('btnExportCSV');
   if (btnExportCSV) {
     btnExportCSV.addEventListener('click', async () => {
-      if (!transactions.length) { alert('No transactions to export.'); return; }
+      if (!transactions.length) { toast('No transactions to export.', { variant: 'error' }); return; }
       const orig = btnExportCSV.innerHTML;
       btnExportCSV.innerHTML = '<span class="btn-spinner" style="width:14px;height:14px;border-width:2px;margin-right:8px;display:inline-block;vertical-align:middle;"></span>Exporting…';
       btnExportCSV.disabled = true;
@@ -505,10 +703,11 @@ function wireSettingsDrawer() {
             String(d.getDate()).padStart(2,'0'),
             d.getFullYear()
           ].join('/');
-          const desc = (tx.description||'').replace(/"/g,'""');
-          rows.push([dateStr, tx.type, tx.category, tx.amount, `"${desc}"`]);
+          // SEC-5: every field quoted AND formula-neutralised. Quoting alone
+          // does not stop Excel/Sheets evaluating a leading = + - @ as a formula.
+          rows.push([dateStr, tx.type, tx.category, tx.amount, tx.description || '']);
         });
-        const csv = rows.map(r => r.join(',')).join('\n');
+        const csv = rows.map(r => r.map(window.csvCell).join(',')).join('\n');
         const blob = new Blob([csv], { type: 'text/csv' });
         const url  = URL.createObjectURL(blob);
         const a    = document.createElement('a');
@@ -527,7 +726,7 @@ function wireSettingsDrawer() {
           btnExportCSV.disabled = false;
         }, 2000);
       } catch(e) {
-        alert('Export failed: ' + e.message);
+        toast('Export failed. ' + e.message, { variant: 'error' });
         btnExportCSV.innerHTML = orig;
         btnExportCSV.disabled = false;
       }
@@ -591,6 +790,11 @@ function wireSettingsDrawer() {
   }
 
   function _signOut_hideUndo() {
+    // DATA-5: this used to only strip the .show class, leaving _undoTimer
+    // armed. The sign-out navigation then killed the timer, so confirming
+    // sign-out within 4s of a delete guaranteed the transaction was NOT
+    // deleted — while the UI had already shown it gone. Commit it instead.
+    if (window._flushPendingDelete) window._flushPendingDelete();
     const undo = document.getElementById('undoSnackbar');
     if (undo) undo.classList.remove('show');
   }
@@ -602,7 +806,7 @@ function wireSettingsDrawer() {
     _hideSignOutToast();
     localStorage.removeItem('skipDeleteConfirm');
     localStorage.removeItem('ft_uid'); // clear session flag so the auth guard doesn't retry
-    await window.fbSignOut(window.auth).catch(console.error);
+    await window.fbSignOut(window.auth).catch(e => Log.error('auth', 'signOut failed', { error: e }));
     window.location.replace('login.html');
   });
 
@@ -748,8 +952,12 @@ function wireSettingsDrawer() {
 
   btnSaveBal.addEventListener('click', async () => {
     const raw = balInput.value.replace(/,/g,'').trim();
-    const val = parseFloat(raw);
-    if (isNaN(val) || val < 0) { alert('Enter a valid starting balance (e.g. 10000)'); return; }
+    // Starting balance may be 0, so it uses parseAmount rather than
+    // validateAmount (which enforces a > 0 minimum for transactions).
+    const val = window.Domain.parseAmount(raw);
+    if (Number.isNaN(val) || val < 0 || val > window.Domain.LIMITS.AMOUNT_MAX) {
+      fieldError('startingBalanceInput', 'Enter a valid amount, e.g. 10000.'); return;
+    }
     startingBalance = val;
     await saveSettings();
     renderStats();
@@ -858,26 +1066,10 @@ async function loadCategories() {
     const d = snap.data();
     categories = { income: d.income||[], expense: d.expense||[] };
   } else {
-    categories = {
-      income: [
-        {name:'Salary',     color:'#0FA974'},
-        {name:'Freelance',  color:'#3b82f6'},
-        {name:'Business',   color:'#8b5cf6'},
-        {name:'Investment', color:'#06b6d4'},
-        {name:'Other',      color:'#6366f1'},
-      ],
-      expense: [
-        {name:'Food & Dining',    color:'#E84545'},
-        {name:'Transport',        color:'#f97316'},
-        {name:'Shopping',         color:'#ec4899'},
-        {name:'Bills & Utilities',color:'#f59e0b'},
-        {name:'Entertainment',    color:'#a855f7'},
-        {name:'Healthcare',       color:'#14b8a6'},
-        {name:'Education',        color:'#3b82f6'},
-        {name:'Travel',           color:'#06b6d4'},
-        {name:'Other',            color:'#6b7280'},
-      ]
-    };
+    // DATA-8: was a divergent inline list ('Other' vs 'Other Expenses', no
+    // budget field, no Gift) that persisted itself — so accounts created here
+    // permanently differed from those created by setup. One source now.
+    categories = window.Domain.cloneDefaults();
     await saveCategories();
   }
   populateCategoryDropdowns();
@@ -917,7 +1109,7 @@ async function loadSettings() {
     if (snap.exists()) startingBalance = Number(snap.data().startingBalance) || 0;
     const inp = document.getElementById('startingBalanceInput');
     if (inp) inp.value = startingBalance > 0 ? startingBalance : '';
-  } catch(e) { console.error('loadSettings', e); }
+  } catch (e) { Log.error('settings', 'loadSettings failed', { error: e }); }
   if (window._dataLoaded) { window._dataLoaded.settings = true; window._checkAllDataLoaded(); }
 }
 
@@ -1050,7 +1242,7 @@ window.closeCatsModal = function() {
   window.setDoc(
     _savedCatRef,
     { income: categories.income, expense: categories.expense, updatedAt: window.serverTimestamp() }
-  ).catch(e => console.error('auto-save categories failed:', e));
+  ).catch(e => Log.error('categories', 'auto-save failed', { error: e }));
 };
 
 (function wireImport() {
@@ -1099,10 +1291,26 @@ window.closeCatsModal = function() {
     previewEl.style.display = 'none';
     if (!csv) { showError('Please paste CSV data first.'); return; }
     try {
-      const rows = parseCSV(csv);
-      if (!rows.length) { showError('No valid transactions found. Check the format.'); return; }
+      const known = [].concat(
+        (categories.income  || []).map(catName),
+        (categories.expense || []).map(catName)
+      );
+      const { rows, errors } = parseCSV(csv, { knownCategories: known });
+      if (!rows.length) {
+        // Previously every rejection was a silent `continue`, so a file with
+        // 200 bad rows reported only "No valid transactions found."
+        showError(errors.length
+          ? `No valid rows. First problem — line ${errors[0].line}: ${errors[0].reason}`
+          : 'No valid transactions found. Check the format.');
+        return;
+      }
+      if (errors.length) {
+        errorEl.innerHTML = `<strong>${rows.length} row${rows.length !== 1 ? 's' : ''} ready, ${errors.length} will be skipped.</strong><br>`
+          + errors.slice(0, 3).map(e => `Line ${e.line}: ${esc(e.reason)}`).join('<br>');
+        errorEl.style.display = 'block';
+      }
       previewList.innerHTML = rows.slice(0, 10).map(r =>
-        `<div>${r.date} · <span style="color:${r.type==='income'?'var(--green)':'var(--red)'}">${r.type}</span> · ${r.category} · ₹${r.amount}${r.description ? ' · ' + r.description : ''}</div>`
+        `<div>${esc(r.date)} · <span style="color:${r.type==='income'?'var(--green)':'var(--red)'}">${esc(r.type)}</span> · ${esc(r.category)} · ₹${esc(r.amount)}${r.description ? ' · ' + esc(r.description) : ''}</div>`
       ).join('') + (rows.length > 10 ? `<div style="color:var(--text-3);margin-top:4px;">…and ${rows.length - 10} more</div>` : '');
       previewEl.style.display = 'block';
     } catch(e) { showError('Parse error: ' + e.message); }
@@ -1112,10 +1320,20 @@ window.closeCatsModal = function() {
     const csv = textarea.value.trim();
     errorEl.style.display = 'none';
     if (!csv) { showError('Please paste CSV data first.'); return; }
-    let rows;
+    let rows, parseErrors;
     try {
-      rows = parseCSV(csv);
-      if (!rows.length) { showError('No valid transactions found.'); return; }
+      const known = [].concat(
+        (categories.income  || []).map(catName),
+        (categories.expense || []).map(catName)
+      );
+      const parsed = parseCSV(csv, { knownCategories: known });
+      rows = parsed.rows; parseErrors = parsed.errors;
+      if (!rows.length) {
+        showError(parseErrors.length
+          ? `No valid rows. First problem — line ${parseErrors[0].line}: ${parseErrors[0].reason}`
+          : 'No valid transactions found.');
+        return;
+      }
     } catch(e) { showError('Parse error: ' + e.message); return; }
 
     doBtn.disabled = true;
@@ -1126,11 +1344,16 @@ window.closeCatsModal = function() {
     const BATCH_SIZE = 500;
     let ok = 0, fail = 0, errs = [];
 
+    // DATA-4: txCol() was evaluated inside the loop, so switching accounts
+    // during a multi-batch import split the rows across two accounts. Bind the
+    // target collection once, before any write.
+    const importCol = txCol();
+
     for (let batchStart = 0; batchStart < rows.length; batchStart += BATCH_SIZE) {
       const chunk = rows.slice(batchStart, batchStart + BATCH_SIZE);
       const batch = window.writeBatch(window.db);
       chunk.forEach(r => {
-        const ref = window.doc(txCol());
+        const ref = window.doc(importCol);
         batch.set(ref, {
           type: r.type, category: r.category, amount: r.amount,
           description: r.description, selectedDate: r.dateObj,
@@ -1148,9 +1371,19 @@ window.closeCatsModal = function() {
       await new Promise(r => setTimeout(r, 100));
     }
 
+    // DATA-6: previously the success banner and the green "✓ Done!" button were
+    // set UNCONDITIONALLY, even when whole 500-row batches had failed, and the
+    // modal then auto-closed after 1.8s. A user could lose 500 rows and be told
+    // the import succeeded. Failure is now terminal and visible, and the modal
+    // stays open so the error can actually be read.
     if (fail) {
-      errorEl.innerHTML = `<strong>Imported ${ok}, failed ${fail}</strong><br>${errs.slice(0,3).join('<br>')}`;
+      errorEl.innerHTML = `<strong>Imported ${Number(ok)}, failed ${Number(fail)}.</strong> Nothing was rolled back — re-importing only the failed rows will not create duplicates of the successful ones.<br>${errs.slice(0,3).map(esc).join('<br>')}`;
       errorEl.style.display = 'block';
+      previewList.innerHTML = `<div style="color:var(--red);font-weight:700">Imported ${ok} of ${rows.length}. ${fail} failed.</div>`;
+      doBtn.innerHTML = 'Retry failed rows';
+      doBtn.style.background = 'var(--red)';
+      doBtn.disabled = false;
+      return;   // do NOT auto-close on failure
     }
     previewList.innerHTML = `<div style="color:var(--green);font-weight:700">✓ Done! ${ok} transaction${ok!==1?'s':''} imported.</div>`;
     doBtn.innerHTML = '✓ Done!';
@@ -1164,36 +1397,104 @@ window.closeCatsModal = function() {
   }
 })();
 
-function parseCSV(csvText) {
+/* Split one CSV line, honouring RFC-4180 quoting.
+   Replaces a naive line.split(',') (IV-4), which corrupted any row whose
+   category or description contained a comma. It is also REQUIRED by the SEC-5
+   export fix: now that every exported field is quoted, a naive split left
+   stray quotes on the date and type columns and silently dropped every row on
+   re-import. Export -> import round-trip is covered by tests. */
+function splitCsvLine(line) {
+  const out = [];
+  let cur = '', inQ = false;
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i];
+    if (inQ) {
+      if (c === '"') {
+        if (line[i + 1] === '"') { cur += '"'; i++; }   // escaped quote
+        else inQ = false;
+      } else cur += c;
+    } else if (c === '"') {
+      inQ = true;
+    } else if (c === ',') {
+      out.push(cur); cur = '';
+    } else cur += c;
+  }
+  out.push(cur);
+  // Drop the leading apostrophe csvCell() adds to neutralise spreadsheet
+  // formulas, so a value survives an export -> import round-trip unchanged.
+  return out.map(f => f.trim().replace(/^'/, ''));
+}
+
+/* parseCSV — returns { rows, errors }.
+
+   Previously every validation failure was a silent `continue`, so a file with
+   200 bad rows imported 0 transactions and reported nothing. Rows are now
+   returned with a per-row reason, which the import UI surfaces.
+
+   Validation moved onto Domain so the CSV path enforces exactly the same
+   rules as the manual form (ROADMAP RC-8):
+     IV-2  — isRealDate() rejects 02/31 and unbounded years, instead of
+             letting the Date constructor silently roll them forward.
+     DATA-7 — a category that does not exist in the account is rejected rather
+             than imported into a row that renders but is mis-grouped in every
+             analytics view.                                                  */
+function parseCSV(csvText, opts) {
+  const D = window.Domain;
+  const o = opts || {};
+  const known = Array.isArray(o.knownCategories) ? o.knownCategories : null;
+
   const lines = csvText.split('\n').map(l => l.trim()).filter(l => l);
-  const results = [];
+  const rows = [];
+  const errors = [];
+  const reject = (lineNo, raw, reason) => {
+    if (errors.length < 50) errors.push({ line: lineNo, raw: raw.slice(0, 80), reason });
+  };
+
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
-    if (i === 0 && line.toLowerCase().includes('date')) continue;
-    const parts = line.split(',').map(p => p.trim());
-    if (parts.length < 4) continue;
-    const dateStr = parts[0];
-    const type = parts[1].toLowerCase();
+    const lineNo = i + 1;
+    if (i === 0 && line.toLowerCase().includes('date')) continue;   // header
+
+    const parts = splitCsvLine(line);
+    if (parts.length < 4) { reject(lineNo, line, 'Expected at least 4 columns (Date, Type, Category, Amount).'); continue; }
+
+    const dateStr  = parts[0];
+    const type     = parts[1].toLowerCase();
     const category = parts[2];
     const amountStr = parts[3];
-    const description = parts.slice(4).join(',').replace(/^["']|["']$/g, '');
-    if (type !== 'income' && type !== 'expense') continue;
-    const amount = parseFloat(amountStr.replace(/[^0-9.]/g, ''));
-    if (isNaN(amount) || amount <= 0) continue;
-    const dateParts = dateStr.split('/');
-    if (dateParts.length !== 3) continue;
-    const month = parseInt(dateParts[0]), day = parseInt(dateParts[1]), year = parseInt(dateParts[2]);
-    if (isNaN(month)||isNaN(day)||isNaN(year)) continue;
-    if (month<1||month>12||day<1||day>31) continue;
-    results.push({ date: dateStr, type, category, amount, description: description||'',
-      dateObj: new Date(year, month-1, day, 12, 0, 0) });
+    const description = parts.slice(4).join(',');
+
+    if (!D.isTxType(type)) { reject(lineNo, line, `Type must be "income" or "expense", got "${type}".`); continue; }
+
+    const amt = D.validateAmount(amountStr);
+    if (!amt.ok) { reject(lineNo, line, `Amount: ${amt.error}`); continue; }
+
+    const dp = dateStr.split('/');
+    if (dp.length !== 3) { reject(lineNo, line, `Date must be MM/DD/YYYY, got "${dateStr}".`); continue; }
+    const month = parseInt(dp[0], 10), day = parseInt(dp[1], 10), year = parseInt(dp[2], 10);
+    if (!D.isRealDate(year, month, day)) { reject(lineNo, line, `"${dateStr}" is not a real date.`); continue; }
+
+    const cat = D.validateCategoryName(category);
+    if (!cat.ok) { reject(lineNo, line, `Category: ${cat.error}`); continue; }
+    if (known && known.length && known.indexOf(cat.value) === -1) {
+      reject(lineNo, line, `Category "${cat.value}" does not exist in this account.`); continue;
+    }
+
+    const desc = D.validateDescription(description);
+    if (!desc.ok) { reject(lineNo, line, `Note: ${desc.error}`); continue; }
+
+    rows.push({
+      date: dateStr, type, category: cat.value, amount: amt.value,
+      description: desc.value,
+      dateObj: new Date(year, month - 1, day, 12, 0, 0),
+    });
   }
-  return results;
+  return { rows, errors };
 }
 window.addCat = async function(type) {
   const nameEl = document.getElementById(type === 'income' ? 'newIncName' : 'newExpName');
   const name = nameEl.value.trim();
-  if (!name) { alert('Enter a category name'); return; }
+  if (!name) { toast('Enter a category name', { variant: 'error' }); return; }
 
   const newCat = { name, color: _addPaletteColor[type], budget: null };
   if (type === 'expense') {
@@ -1526,14 +1827,21 @@ function renderCatLists() {
       div.className = 'cat-item';
       div.dataset.catName = name;
 
-      const safeName = name.replace(/\\/g,'\\\\').replace(/'/g,"\\'");
-      const budgetInput = type === 'expense'
-        ? `<input type="number" value="${budget || ''}" placeholder="Budget" class="cat-budget-input" min="0" step="0.01" onchange="updateCatBudget('${type}','${safeName}',this.value)">`
-        : '';
-
+      // SEC/XSS-3: the budget input was an inline onchange= built with a
+      // hand-rolled escaper that handled only \ and ' — not " or <. The
+      // attribute is delimited by ", so a category named  " onfocus="alert(1)
+      // broke out of it. Built as a real node with a bound listener instead.
       const infoEl = document.createElement('div');
       infoEl.className = 'cat-info';
-      infoEl.innerHTML = `<span class="cat-name">${esc(name)}</span>${budgetInput}`;
+      infoEl.innerHTML = `<span class="cat-name">${esc(name)}</span>`;
+      if (type === 'expense') {
+        const bIn = document.createElement('input');
+        bIn.type = 'number'; bIn.className = 'cat-budget-input';
+        bIn.placeholder = 'Budget'; bIn.min = '0'; bIn.step = '0.01';
+        bIn.value = budget || '';
+        bIn.addEventListener('change', () => window.updateCatBudget(type, name, bIn.value));
+        infoEl.appendChild(bIn);
+      }
       const delBtn = document.createElement('button');
       delBtn.className = 'btn-sm del';
       delBtn.textContent = 'Remove';
@@ -1625,6 +1933,21 @@ function listenTransactions() {
       window._dataLoaded.transactions = true;
       window._checkAllDataLoaded();
     }
+  }, (err) => {
+    // UX-3: this listener previously had NO error callback, so a permission
+    // error or a failed read was completely silent — the empty state stayed
+    // on screen and read as 'you have no transactions'. In a finance app that
+    // can prompt a user to re-enter data they already have.
+    Log.error('tx', 'transaction listener failed', { error: err });
+    renderErrorState(
+      document.getElementById('txList'),
+      err && err.code === 'permission-denied'
+        ? 'You do not have access to this account.'
+        : 'Could not load transactions.',
+      () => listenTransactions()
+    );
+    renderErrorState(document.getElementById('allTxList'), 'Could not load transactions.', () => listenTransactions());
+    if (window._dataLoaded) { window._dataLoaded.transactions = true; window._checkAllDataLoaded(); }
   });
 }
 
@@ -1816,7 +2139,7 @@ function wireAddTxForm() {
 
       nameIn.value = match.suggestedName;
       subtitle.textContent =
-        `"${match.suggestedName}" wasn't found in your categories. Want to add it?`;
+        `"${esc(match.suggestedName)}" wasn't found in your categories. Want to add it?`;
 
       _catSuggestSetType(match.suggestedType);
       const defaultColor = match.suggestedType === 'income' ? '#0FA974' : '#E84545';
@@ -1824,7 +2147,7 @@ function wireAddTxForm() {
       document.getElementById('catSuggestBudget').value = '';
 
       if (match.categoryName) {
-        fallback.innerHTML = `Skip → will use <strong>"${match.categoryName}"</strong> instead`;
+        fallback.innerHTML = `Skip → will use <strong>"${esc(match.categoryName)}"</strong> instead`;
         fallback.style.display = '';
       } else {
         fallback.innerHTML = '';
@@ -1864,7 +2187,7 @@ function wireAddTxForm() {
           await saveCategories();
           renderCatLists();
           populateCategoryDropdowns();
-        } catch (e) { console.error('catSuggest save failed', e); }
+        } catch (e) { Log.error('nlp', 'category-suggestion save failed', { error: e }); }
 
         _close();
         resolve({ name, color, type, budget });
@@ -2046,7 +2369,7 @@ function wireAddTxForm() {
         }
       } catch (err) {
         showStatus('Parse failed — try again.', true);
-        console.error('NLP error:', err);
+        Log.error('nlp', 'parse failed (main bar)', { error: err });
       }
     }
 
@@ -2067,7 +2390,7 @@ function wireAddTxForm() {
               createdAt: window.serverTimestamp() }
           );
           logged++;
-        } catch (e) { console.error('NLP log failed:', e); }
+        } catch (e) { Log.error('nlp', 'log-all write failed', { error: e }); }
       }
       hidePreview();
       if (nlpInput)    nlpInput.value    = '';
@@ -2190,7 +2513,7 @@ function wireAddTxForm() {
         }
       } catch (err) {
         showSheetStatus('Parse failed — try again.', true);
-        console.error('Sheet NLP error:', err);
+        Log.error('nlp', 'parse failed (sheet)', { error: err });
       }
     }
 
@@ -2211,7 +2534,7 @@ function wireAddTxForm() {
             createdAt: window.serverTimestamp()
           });
           logged++;
-        } catch(e) { console.error('Sheet NLP log failed:', e); }
+        } catch (e) { Log.error('nlp', 'sheet log-all write failed', { error: e }); }
       }
       hideSheetPreview();
       showSheetStatus(`✓ Logged ${logged} transaction${logged !== 1 ? 's' : ''}!`);
@@ -2395,14 +2718,19 @@ function wireAddTxForm() {
 
     const category = document.getElementById('txCategory').value;
     const raw      = document.getElementById('txAmount').value.replace(/,/g,'').trim();
-    const amount   = parseFloat(raw);
+    let amount     = parseFloat(raw);   // re-validated below via Domain
     const dateVal  = document.getElementById('txDate').value;
     const note     = document.getElementById('txNote').value.trim();
 
-    if (!category) { alert('Please select a category'); return; }
-    if (!amount || amount <= 0) { alert('Please enter a valid amount'); return; }
+    // IV-1: was `!amount || amount <= 0` on a bare parseFloat — accepted
+    // "100abc" as 100 and 1e400 as Infinity, which poisons every downstream
+    // running-balance and chart computation. One validator now.
+    if (!category) { fieldError('txCategory', 'Pick a category.'); return; }
+    const _amt = window.Domain.validateAmount(raw);
+    if (!_amt.ok) { fieldError('txAmount', _amt.error); return; }
+    amount = _amt.value;
     const type = catType(category);
-    if (!type) { alert('Unknown category — please re-select'); return; }
+    if (!type) { fieldError('txCategory', 'Unknown category — please re-select.'); return; }
 
     const btn     = document.getElementById('addTxBtn');
     const label   = document.getElementById('addTxLabel');
@@ -2455,8 +2783,8 @@ function wireAddTxForm() {
         closeAddTxSheet();
       }, 3000);
     } catch (err) {
-      console.error(err);
-      alert('Failed to save — check your connection.');
+      Log.error('tx', 'manual add write failed', { error: err });
+      toast('Failed to save — check your connection.', { variant: 'error' });
       spinner.classList.add('hidden');
       label.classList.remove('hidden');
       btn.disabled = false;
@@ -2557,6 +2885,15 @@ function buildTxDiv(tx, balanceAfter) {
   const div = document.createElement('div');
   div.className = 'tx-item';
   div.style.cursor = 'pointer';
+  // A11Y-1: rows were plain divs with a click listener — no tabindex, no
+  // role, no keydown. Opening a transaction to view/edit/delete is THE
+  // primary interaction and it could not be reached without a mouse
+  // (WCAG 2.1.1, Level A).
+  div.setAttribute('role', 'button');
+  div.setAttribute('tabindex', '0');
+  div.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); div.click(); }
+  });
   const pillHtml = _txPillHtml(tx.id, tx.hasPendingWrites);
 
   div.innerHTML = `
@@ -2680,6 +3017,33 @@ function populateTxCategoryFilter() {
   if (cats.includes(current)) sel.value = current;
 }
 
+/* UX-3: render a recoverable error into a list container.
+   Before this, a failed Firestore read left the empty state on screen — in a
+   finance app that reads as "your data is gone", and a user may start
+   re-entering transactions they already have. */
+function renderErrorState(el, message, onRetry) {
+  if (!el) return;
+  el.innerHTML = '';
+  const wrap = document.createElement('div');
+  wrap.className = 'state-error';
+  wrap.setAttribute('role', 'alert');
+  const title = document.createElement('span');
+  title.className = 'state-error-title';
+  title.textContent = 'Could not load this';
+  const body = document.createElement('span');
+  body.textContent = message || 'Check your connection and try again.';
+  wrap.append(title, body);
+  if (typeof onRetry === 'function') {
+    const btn = document.createElement('button');
+    btn.className = 'state-error-retry';
+    btn.textContent = 'Retry';
+    btn.addEventListener('click', onRetry);
+    wrap.appendChild(btn);
+  }
+  el.appendChild(wrap);
+}
+window.renderErrorState = renderErrorState;
+
 function renderAllTxList() {
   const el      = document.getElementById('allTxList');
   const countEl = document.getElementById('allTxCount');
@@ -2693,14 +3057,32 @@ function renderAllTxList() {
   const searchQ    = (document.getElementById('txSearchInput')?.value || '').trim().toLowerCase();
   const catFilter  = document.getElementById('txCategoryFilter')?.value || '';
   const typeFilter = document.getElementById('txTypeFilter')?.value || '';
+  const dateFrom   = document.getElementById('txDateFrom')?.value || '';
+  const dateTo     = document.getElementById('txDateTo')?.value || '';
+
+  // Show "Clear dates" only when a range is actually set.
+  const clearBtn = document.getElementById('txClearDates');
+  if (clearBtn) clearBtn.style.display = (dateFrom || dateTo) ? '' : 'none';
 
   // Quick-exit if nothing that affects this list has changed.
-  const fp = `${_txVersion}|${_undoPendingId}|${searchQ}|${catFilter}|${typeFilter}|${startingBalance}`;
+  const fp = `${_txVersion}|${_undoPendingId}|${searchQ}|${catFilter}|${typeFilter}|${startingBalance}|${dateFrom}|${dateTo}`;
   if (fp === renderAllTxList._fp) return;
   renderAllTxList._fp = fp;
 
   let sorted = txSorted(transactions);
   if (_undoPendingId) sorted = sorted.filter(t => t.id !== _undoPendingId);
+
+  // §7: date-range filter. Compared on local Y-M-D so a timezone offset
+  // cannot shift a transaction out of a range the user can see.
+  if (dateFrom || dateTo) {
+    const key = (d) => d ? d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate() : 0;
+    const fromKey = dateFrom ? Number(dateFrom.replace(/-/g, '')) : -Infinity;
+    const toKey   = dateTo   ? Number(dateTo.replace(/-/g, ''))   :  Infinity;
+    sorted = sorted.filter(t => {
+      const k = key(toDate(t.selectedDate));
+      return k >= fromKey && k <= toKey;
+    });
+  }
 
   if (catFilter)  sorted = sorted.filter(t => t.category === catFilter);
   if (typeFilter) sorted = sorted.filter(t => t.type === typeFilter);
@@ -2842,19 +3224,38 @@ function _animateRowOut(id) {
   }));
 }
 
+/* DATA-4 + DATA-5.
+   DATA-4: txDocRef(id) resolves activeAccountId at CALL time. The delete fired
+     4s later from a timer, so switching accounts inside the window aimed it at
+     users/{uid}/accounts/{NEW}/transactions/{id} — a document that does not
+     exist. deleteDoc on a missing doc is a silent no-op, so the transaction
+     survived in its original account with no error and the UI had already
+     shown it removed. The ref is now captured synchronously at delete time.
+   DATA-5: nothing was written to Firestore during the window, so a reload,
+     navigation or sign-out cancelled the delete silently. _flushPendingDelete()
+     commits it, and is called from beforeunload and from the sign-out path. */
+let _undoDocRef = null;   // ref captured at delete time, not at fire time
+
+async function _flushPendingDelete() {
+  if (!_undoPendingId || !_undoDocRef) return;
+  const ref = _undoDocRef;
+  clearTimeout(_undoTimer);
+  _undoTimer = null;
+  _undoPendingId = null;
+  _undoTxSnapshot = null;
+  _undoDocRef = null;
+  await window.deleteDoc(ref).catch(e => Log.error('tx', 'deferred delete failed', { error: e }));
+}
+window._flushPendingDelete = _flushPendingDelete;
+
 window.confirmDeleteTx = async function(id) {
-  if (_undoPendingId && _undoPendingId !== id) {
-    clearTimeout(_undoTimer);
-    _undoTimer = null;
-    const staleId = _undoPendingId;
-    _undoPendingId = null;
-    _undoTxSnapshot = null;
-    await window.deleteDoc(txDocRef(staleId)).catch(console.error);
-  }
+  // Flush any older pending delete first — only one undo can be in flight.
+  await _flushPendingDelete();
 
   const tx = transactions.find(t => t.id === id);
   _undoTxSnapshot = tx ? { ...tx } : null;
   _undoPendingId  = id;
+  _undoDocRef     = txDocRef(id);   // DATA-4: bind to the CURRENT account now
 
   _animateRowOut(id);
 
@@ -2865,15 +3266,23 @@ window.confirmDeleteTx = async function(id) {
   _undoTimer = setTimeout(async () => {
     _undoTimer = null;
     if (_undoPendingId !== id) return;
+    const ref = _undoDocRef;
     _undoPendingId  = null;
     _undoTxSnapshot = null;
+    _undoDocRef     = null;
     _snack.hide();
-    await window.deleteDoc(txDocRef(id)).catch(console.error);
+    await window.deleteDoc(ref).catch(e => Log.error('tx', 'deferred delete failed', { error: e }));
   }, 4000);
 };
 
+// DATA-5: commit a pending delete if the page goes away mid-window.
+window.addEventListener('beforeunload', () => {
+  if (_undoPendingId && _undoDocRef) window.deleteDoc(_undoDocRef).catch(() => {});
+});
+
 async function _undoDelete() {
   if (!_undoPendingId) return;
+  _undoDocRef = null;          // DATA-4: cancel the captured ref
   clearTimeout(_undoTimer);
   _undoTimer      = null;
   const id        = _undoPendingId;
@@ -2896,7 +3305,7 @@ async function _undoDelete() {
     try {
       await window.setDoc(txDocRef(id), firestoreData);
     } catch (e) {
-      console.error('_undoDelete Firestore restore failed:', e);
+      Log.error('tx', 'undo restore failed', { error: e, txId: id });
     }
   }
 }
@@ -2926,7 +3335,7 @@ window.openTxDetail = function(id) {
   amtEl.textContent = (tx.type === 'income' ? '+' : '−') + fmt(tx.amount);
   amtEl.className = 'txd-amount ' + tx.type;
   document.getElementById('txdCategory').innerHTML =
-    `<span class="tx-badge" style="background:${color}22;color:${color}">${tx.category}</span>`;
+    `<span class="tx-badge" style="background:${safeColor(color)}22;color:${safeColor(color)}">${esc(tx.category)}</span>`;
   document.getElementById('txdDate').textContent = d
     ? d.toLocaleDateString('en-IN', { weekday:'short', day:'2-digit', month:'long', year:'numeric' })
     : 'No date';
@@ -3015,11 +3424,13 @@ window.txDetailCancelEdit = function() {
 window.txDetailSave = async function() {
   const category = document.getElementById('txdEditCategory').value;
   const rawAmt   = document.getElementById('txdEditAmount').value.replace(/,/g,'').trim();
-  const amount   = parseFloat(rawAmt);
+  const _amt     = window.Domain.validateAmount(rawAmt);   // IV-1
+  const amount   = _amt.ok ? _amt.value : NaN;
   const dateVal  = document.getElementById('txdEditDate').value;
   const note     = document.getElementById('txdEditNote').value.trim();
   const type     = catType(category);
-  if (!category || !amount || !dateVal || !type) { alert('Please fill all fields'); return; }
+  if (!category || !dateVal || !type) { toast('Please fill all fields', { variant: 'error' }); return; }
+  if (!_amt.ok) { fieldError('txdEditAmount', _amt.error); return; }
   await window.setDoc(
     window.doc(window.db, 'users', uid, 'accounts', activeAccountId, 'transactions', _txDetailId),
     { type, category, amount, description: note, selectedDate: new Date(dateVal + 'T00:00:00'), updatedAt: window.serverTimestamp() },
@@ -3077,11 +3488,13 @@ window.closeEditModal = function() {
 window.saveEdit = async function() {
   const category = document.getElementById('editCategory').value;
   const rawAmt   = document.getElementById('editAmount').value.replace(/,/g,'').trim();
-  const amount   = parseFloat(rawAmt);
+  const _amt     = window.Domain.validateAmount(rawAmt);   // IV-1
+  const amount   = _amt.ok ? _amt.value : NaN;
   const dateVal  = document.getElementById('editDate').value;
   const note     = document.getElementById('editNote').value.trim();
   const type     = catType(category);
-  if (!category || !amount || !dateVal || !type) { alert('Please fill all fields'); return; }
+  if (!category || !dateVal || !type) { toast('Please fill all fields', { variant: 'error' }); return; }
+  if (!_amt.ok) { fieldError('editAmount', _amt.error); return; }
 
   const saveBtn = document.querySelector('#editModalBg .btn-primary');
   const origHtml = saveBtn ? saveBtn.innerHTML : null;
@@ -3118,7 +3531,7 @@ window.saveEdit = async function() {
       saveBtn.disabled = false;
       saveBtn.innerHTML = origHtml || 'Save';
     }
-    alert('Could not save: ' + e.message);
+    toast('Could not save: ' + e.message, { variant: 'error' });
   }
 };
 
@@ -3275,9 +3688,15 @@ function renderSparklines() {
   // Cheap fingerprint: count + sum + newest id. Skips full recompute when
   // a Firestore snapshot fires but no tx actually changed (e.g. only pending
   // changed, or a category was renamed).
+  // PERF-4: the fingerprint was count|sum|firstId, which omitted BOTH
+  // startingBalance (dailyBalance() reads it directly, so editing the opening
+  // balance left the balance sparkline stale) and the theme (the theme-change
+  // callback fired but this early-return swallowed it, so sparklines kept
+  // their old colours after a dark/light toggle).
   const fp = transactions.length + '|' +
     transactions.reduce((s, t) => s + t.amount, 0).toFixed(2) + '|' +
-    (transactions[0]?.id || '');
+    (transactions[0]?.id || '') + '|' + startingBalance + '|' +
+    (document.documentElement.getAttribute('data-theme') || 'light');
   if (renderSparklines._fp === fp) return;
   renderSparklines._fp = fp;
 
@@ -3522,6 +3941,11 @@ function listenPending() {
       window._dataLoaded.pending = true;
       window._checkAllDataLoaded();
     }
+  }, (err) => {
+    // UX-3: same gap as the transaction listener.
+    Log.error('pending', 'pending listener failed', { error: err });
+    renderErrorState(document.getElementById('pendingList'), 'Could not load pending amounts.', () => listenPending());
+    if (window._dataLoaded) { window._dataLoaded.pending = true; window._checkAllDataLoaded(); }
   });
 }
 
@@ -3578,8 +4002,11 @@ function wireAddPending() {
   document.getElementById('addPendingBtn').addEventListener('click', async () => {
     const name   = document.getElementById('pendingName').value.trim();
     const raw    = document.getElementById('pendingAmt').value.replace(/,/g,'').trim();
-    const amount = parseFloat(raw);
-    if (!name || !amount || amount <= 0) { alert('Enter a name and amount'); return; }
+    const _amt = window.Domain.validateAmount(raw);          // IV-1
+    const _nm  = window.Domain.validatePendingName(name);
+    if (!_nm.ok)  { fieldError('pendingName', _nm.error); return; }
+    if (!_amt.ok) { fieldError('pendingAmt', _amt.error); return; }
+    const amount = _amt.value;
     const btn = document.getElementById('addPendingBtn');
     btn.disabled = true;
     btn.textContent = 'Adding…';
@@ -3601,8 +4028,10 @@ function wireAddPending() {
   });
 }
 
+function _clearBusy(el) { if (el) el.removeAttribute('aria-busy'); }
+
 function renderPendingList() {
-  const el = document.getElementById('pendingList');
+  const el = document.getElementById('pendingList'); _clearBusy(el);
   const isMobile = window.innerWidth <= 768;
   const pendingCard = document.querySelector('.pending-card');
   const pendingStatAdd = document.getElementById('pendingStatAdd');
@@ -3628,7 +4057,7 @@ function renderPendingList() {
     const div = document.createElement('div');
     div.className = 'pending-item';
     div.innerHTML = `
-      <label class="p-check-wrap" title="Mark as cleared">
+      <label class="p-check-wrap" title="Mark as cleared" aria-label="Mark ${escAttr(p.name)} as cleared">
         <input type="checkbox" class="p-check-input" onchange="clearPending('${p.id}')">
         <span class="p-check-circle">
           <svg class="p-check-icon" viewBox="0 0 12 12" fill="none" xmlns="http://www.w3.org/2000/svg">
@@ -3679,7 +4108,7 @@ function renderDaily() {
   }
   renderPieChart('dailyChartWrap', selExp, 'expense');
 }
-document.getElementById('dailyDate').addEventListener('change', renderDaily);
+on('dailyDate', 'change', renderDaily);
 
 (function wireDescSuggestions() {
   const noteInput = document.getElementById('txNote');
@@ -3817,7 +4246,7 @@ function renderMonthly() {
     colors[t.category] = catColorByName(monthlyType, t.category);
   });
   const sorted = Object.entries(totals).sort((a,b)=>b[1]-a[1]);
-  const el = document.getElementById('breakdownList');
+  const el = document.getElementById('breakdownList'); _clearBusy(el);
   if (!sorted.length) {
     el.innerHTML=`<div class="empty">No ${monthlyType} this month</div>`;
     return;
@@ -3851,7 +4280,7 @@ function renderMonthly() {
 
     div.innerHTML = `
       <div class="b-top-row">
-        <div class="b-name"><div class="b-dot" style="background:${colors[name]}"></div><span>${name}</span></div>
+        <div class="b-name"><div class="b-dot" style="background:${safeColor(colors[name])}"></div><span>${esc(name)}</span></div>
         <div class="b-amt">${fmt(amt)}</div>
       </div>
       ${budgetBarHtml}
@@ -3922,7 +4351,7 @@ function renderMonthlyInsights(y, m, monthTx, prevMonthTx, monthInc, monthExp, m
       tone: 'neutral',
       icon: '🏷️',
       label: 'Top Category',
-      msg: `<strong>${topCat}</strong> — ${fmt(topAmt)} (${share}% of expenses)`
+      msg: `<strong>${esc(topCat)}</strong> — ${fmt(topAmt)} (${share}% of expenses)`
     });
   }
 
@@ -3942,7 +4371,7 @@ function renderMonthlyInsights(y, m, monthTx, prevMonthTx, monthInc, monthExp, m
         tone: 'warn',
         icon: '📈',
         label: 'Biggest Jump',
-        msg: `<strong>${biggestCat}</strong> up ${Math.round(biggestPct)}% vs last month`
+        msg: `<strong>${esc(biggestCat)}</strong> up ${Math.round(biggestPct)}% vs last month`
       });
     }
   }
@@ -4012,16 +4441,27 @@ function renderMonthlyInsights(y, m, monthTx, prevMonthTx, monthInc, monthExp, m
   `;
 }
 
-document.getElementById('monthlyDate').addEventListener('change', renderMonthly);
+on('monthlyDate', 'change', renderMonthly);
 
 let _txSearchDebounceTimer = null;
-document.getElementById('txSearchInput').addEventListener('input', () => {
+on('txSearchInput', 'input', () => {
   clearTimeout(_txSearchDebounceTimer);
   renderAllTxList._fp = null;
   _txSearchDebounceTimer = setTimeout(renderAllTxList, 200);
 });
-document.getElementById('txCategoryFilter').addEventListener('change', () => { renderAllTxList._fp = null; renderAllTxList(); });
-document.getElementById('txTypeFilter').addEventListener('change', () => { renderAllTxList._fp = null; renderAllTxList(); });
+on('txCategoryFilter', 'change', () => { renderAllTxList._fp = null; renderAllTxList(); });
+on('txTypeFilter', 'change', () => { renderAllTxList._fp = null; renderAllTxList(); });
+
+// §7: the date-range filter was markup with no handlers at all — two visible,
+// inert inputs. Now wired, with a Clear that resets both.
+on('txDateFrom', 'change', () => { renderAllTxList._fp = null; renderAllTxList(); });
+on('txDateTo',   'change', () => { renderAllTxList._fp = null; renderAllTxList(); });
+on('txClearDates', 'click', () => {
+  const a = document.getElementById('txDateFrom');
+  const b = document.getElementById('txDateTo');
+  if (a) a.value = ''; if (b) b.value = '';
+  renderAllTxList._fp = null; renderAllTxList();
+});
 
 function renderYearly() {
   const year = parseInt(document.getElementById('yearlyYear').value);
@@ -4048,11 +4488,11 @@ function renderYearly() {
     const total  = months.reduce((s,v)=>s+v,0);
     const avg    = total / 12;
     const tr = document.createElement('tr');
-    tr.innerHTML = `<td>${cat}</td>${months.map(v=>`<td>${v>0?fmt(v):'—'}</td>`).join('')}<td class="total-col">${fmt(total)}</td><td class="avg-col">${fmt(avg)}</td>`;
+    tr.innerHTML = `<td>${esc(cat)}</td>${months.map(v=>`<td>${v>0?fmt(v):'—'}</td>`).join('')}<td class="total-col">${fmt(total)}</td><td class="avg-col">${fmt(avg)}</td>`;
     tbody.appendChild(tr);
   });
 }
-document.getElementById('yearlyYear').addEventListener('change', renderYearly);
+on('yearlyYear', 'change', renderYearly);
 
 function renderCashflow() {
   const year = parseInt(document.getElementById('cashflowYear').value);
@@ -4120,7 +4560,7 @@ function renderCashflow() {
   });
 }
 
-document.getElementById('cashflowYear').addEventListener('change', renderCashflow);
+on('cashflowYear', 'change', renderCashflow);
 
 const _chartThemeCallbacks = new Map();
 const _chartThemeObserver = new MutationObserver(() => {
@@ -4395,7 +4835,7 @@ async function renderPieChart(wrapId, txList, type) {
       const pct = ((values[i] / grandTotal) * 100).toFixed(1);
       return `<div class="pie-legend-item">
         <span class="pie-legend-dot" style="background:${colorArray[i]}"></span>
-        <span class="pie-legend-name" title="${label}">${label}</span>
+        <span class="pie-legend-name" title="${escAttr(label)}">${esc(label)}</span>
         <span class="pie-legend-pct">${pct}%</span>
       </div>`;
     }).join('');
@@ -4456,101 +4896,18 @@ async function renderPieChart(wrapId, txList, type) {
 
 registerChartThemeCallback('sparklines', () => renderSparklines());
 
-const DEFAULT_CATEGORIES = {
-  expense: [
-    { name: 'Food & Dining',     color: '#E84545', budget: null },
-    { name: 'Transport',         color: '#f97316', budget: null },
-    { name: 'Shopping',          color: '#ec4899', budget: null },
-    { name: 'Bills & Utilities', color: '#f59e0b', budget: null },
-    { name: 'Entertainment',     color: '#a855f7', budget: null },
-    { name: 'Healthcare',        color: '#14b8a6', budget: null },
-    { name: 'Education',         color: '#3b82f6', budget: null },
-    { name: 'Travel',            color: '#06b6d4', budget: null },
-    { name: 'Other Expenses',    color: '#6b7280', budget: null },
-  ],
-  income: [
-    { name: 'Salary',      color: '#0FA974', budget: null },
-    { name: 'Freelance',   color: '#3b82f6', budget: null },
-    { name: 'Business',    color: '#8b5cf6', budget: null },
-    { name: 'Investment',  color: '#06b6d4', budget: null },
-    { name: 'Gift',        color: '#ec4899', budget: null },
-    { name: 'Other Income',color: '#6366f1', budget: null },
-  ],
-};
+// DATA-8: moved to public/domain.js (single source of truth).
+const DEFAULT_CATEGORIES = window.Domain.DEFAULT_CATEGORIES;
 
-async function migrateLegacyData() {
-  const userMeta = await window.getDoc(window.doc(window.db, 'users', uid, 'meta', 'accounts'));
-  if (userMeta.exists() && userMeta.data().migrated) return null;
-
-  const legacyCatSnap  = await window.getDoc(window.doc(window.db, 'users', uid, 'settings', 'categories'));
-  const legacySettSnap = await window.getDoc(window.doc(window.db, 'users', uid, 'settings', 'general'));
-  const legacyTxSnap   = await _once(window.query(window.collection(window.db, 'users', uid, 'transactions')));
-  const legacyPendSnap = await _once(window.query(window.collection(window.db, 'users', uid, 'pending')));
-
-  const hasLegacy = legacyCatSnap.exists() || legacyTxSnap.docs.length > 0;
-  if (!hasLegacy) {
-    await window.setDoc(window.doc(window.db, 'users', uid, 'meta', 'accounts'), { migrated: true });
-    return null;
-  }
-
-  console.log('[Accounts] Migrating legacy data → "Main Account"');
-
-  const acctRef = window.doc(acctColRef());
-  await window.setDoc(acctRef, {
-    name: 'Main Account',
-    createdAt: window.serverTimestamp(),
-    isDefault: true,
-  });
-  const acctId = acctRef.id;
-
-  const catData = legacyCatSnap.exists()
-    ? legacyCatSnap.data()
-    : { income: DEFAULT_CATEGORIES.income, expense: DEFAULT_CATEGORIES.expense };
-  await window.setDoc(window.doc(window.db, 'users', uid, 'accounts', acctId, 'categories', 'data'), {
-    income: catData.income || [],
-    expense: catData.expense || [],
-    migratedAt: window.serverTimestamp(),
-  });
-
-  if (legacySettSnap.exists()) {
-    await window.setDoc(window.doc(window.db, 'users', uid, 'accounts', acctId, 'settings', 'general'), {
-      ...legacySettSnap.data(),
-      migratedAt: window.serverTimestamp(),
-    });
-  }
-
-  const BATCH_SIZE = 500;
-  const txDocs = legacyTxSnap.docs;
-  for (let i = 0; i < txDocs.length; i += BATCH_SIZE) {
-    const batch = window.writeBatch(window.db);
-    txDocs.slice(i, i + BATCH_SIZE).forEach(d => {
-      const newRef = window.doc(window.db, 'users', uid, 'accounts', acctId, 'transactions', d.id);
-      batch.set(newRef, { ...d.data(), migratedAt: window.serverTimestamp() });
-    });
-    await batch.commit();
-  }
-
-  if (legacyPendSnap.docs.length) {
-    const batch = window.writeBatch(window.db);
-    legacyPendSnap.docs.forEach(d => {
-      const newRef = window.doc(window.db, 'users', uid, 'accounts', acctId, 'pending', d.id);
-      batch.set(newRef, d.data());
-    });
-    await batch.commit();
-  }
-
-  await window.setDoc(window.doc(window.db, 'users', uid, 'meta', 'accounts'), {
-    migrated: true,
-    mainAccountId: acctId,
-    migratedAt: window.serverTimestamp(),
-  });
-
-  console.log('[Accounts] Migration complete, accountId =', acctId);
-  return acctId;
-}
+// ROADMAP DATA-2 (owner decision: legacy migration no longer needed).
+// migrateLegacyData() was removed here. It copied users/{uid}/{transactions,
+// settings,pending} into the first account and wrote a meta/accounts marker.
+// It was not crash-safe: the marker was written LAST, so any interruption
+// produced a second 'Main Account' with duplicated data on the next session.
+// Rather than harden it, it is deleted — no user requires the legacy read.
+// The legacy blocks in firestore.rules were removed in the same change.
 
 async function initAccounts() {
-  const migratedId = await migrateLegacyData();
 
   const snap = await _once(acctColRef());
   accounts = snap.docs.map(d => ({ id: d.id, ...d.data() }));
@@ -4640,9 +4997,33 @@ async function _createAccount(name) {
   return ref.id;
 }
 
-async function switchAccount(id) {
-  if (id === activeAccountId) return;
+/* LEAK-2.
+   Two defects:
+     (a) the `id === activeAccountId` guard sat BEFORE an `await sleep(180)`,
+         and listenAccounts() calls switchAccount() un-awaited — so two
+         switches inside that window both passed the guard and resolved
+         loadCategories()/loadSettings() into shared globals in arbitrary
+         order, leaving categories belonging to the account that is NOT active.
+     (b) window._checkAllDataLoaded was monkey-patched and restored only on the
+         success path. An interrupted switch left the wrapper installed, and
+         the next switch captured the wrapper as its own "original" — an
+         unbounded, permanently-retained call chain, each frame pinning a
+         detached container node.
+   Fixed with a re-entrancy flag and an explicit callback slot instead of a
+   patch chain. */
+let _switching = false;
 
+async function switchAccount(id) {
+  if (id === activeAccountId || _switching) return;
+  _switching = true;
+  try {
+    await _switchAccountInner(id);
+  } finally {
+    _switching = false;
+  }
+}
+
+async function _switchAccountInner(id) {
   const container = document.querySelector('.container');
   if (container) {
     container.style.transition = 'opacity .18s ease';
@@ -4668,22 +5049,26 @@ async function switchAccount(id) {
   _runBalCacheVer   = -1;
   renderStats._fp   = null;
 
+  // LEAK-2: these three carried stale transaction IDs from the previous
+  // account across the switch, so sync pills could appear on unrelated rows.
+  Object.keys(_syncTimers).forEach(k => { clearTimeout(_syncTimers[k]); delete _syncTimers[k]; });
+  _pendingTxIds.clear();
+  _justSyncedIds.clear();
+
   activeAccountId = id;
   localStorage.setItem('activeAccountId_' + uid, id);
   updateAccountBadge();
 
   window._dataLoaded = { categories: false, settings: false, transactions: false, pending: false };
 
-  const _origCheck = window._checkAllDataLoaded;
-  window._checkAllDataLoaded = function() {
-    _origCheck && _origCheck();
-    if (window._allDataLoaded && container) {
-      requestAnimationFrame(() => requestAnimationFrame(() => {
-        container.style.transition = 'opacity .3s ease';
-        container.style.opacity = '1';
-      }));
-      window._checkAllDataLoaded = _origCheck;
-    }
+  // LEAK-2(b): a one-shot callback slot, consumed by _checkAllDataLoaded.
+  // No wrapping, so nothing can compound across repeated switches.
+  window._onAllDataLoadedOnce = () => {
+    if (!container) return;
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      container.style.transition = 'opacity .3s ease';
+      container.style.opacity = '1';
+    }));
   };
 
   await Promise.all([loadCategories(), loadSettings()]);
@@ -4760,16 +5145,31 @@ function renderAccountList() {
     const isActive = acct.id === activeAccountId;
     const div = document.createElement('div');
     div.className = 'acct-switcher-item' + (isActive ? ' active' : '');
+    // SEC-2: these were inline onclick= handlers built from the account name.
+    // esc() is an HTML-TEXT escaper: the parser decodes &#39; back to ' before
+    // the JS parser sees it, so an account named  ');alert(1);//  broke out and
+    // executed. The .replace(/'/g,...) that was chained after esc() matched
+    // nothing and was dead code. Handlers are now bound with the value in
+    // closure, so no user data is ever parsed as JavaScript.
     div.innerHTML = `
       <span class="acct-switcher-check">${isActive ? '✓' : ''}</span>
       <span class="acct-switcher-name">${esc(acct.name)}</span>
       <div class="acct-switcher-actions">
-        <button class="btn-sm" onclick="openRenameAccount('${acct.id}','${esc(acct.name).replace(/'/g,"\\'")}')">Rename</button>
-        ${accounts.length > 1 ? `<button class="btn-sm del" onclick="confirmDeleteAccount('${acct.id}')">Delete</button>` : ''}
+        <button class="btn-sm" data-act="rename">Rename</button>
+        ${accounts.length > 1 ? '<button class="btn-sm del" data-act="delete">Delete</button>' : ''}
       </div>
     `;
+    const _rename = div.querySelector('[data-act="rename"]');
+    if (_rename) _rename.addEventListener('click', () => window.openRenameAccount(acct.id, acct.name));
+    const _del = div.querySelector('[data-act="delete"]');
+    if (_del) _del.addEventListener('click', () => window.confirmDeleteAccount(acct.id));
     if (!isActive) {
       div.style.cursor = 'pointer';
+      div.setAttribute('role', 'button');      // A11Y-1
+      div.setAttribute('tabindex', '0');
+      div.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); div.click(); }
+      });
       div.addEventListener('click', async e => {
         if (e.target.closest('.acct-switcher-actions')) return;
         window.closeAccountSwitcher();
@@ -4865,7 +5265,7 @@ function closeRenameAccountModal() {
 window.closeRenameAccountModal = closeRenameAccountModal;
 
 window.confirmDeleteAccount = function(id) {
-  if (accounts.length <= 1) { alert('You must have at least one account.'); return; }
+  if (accounts.length <= 1) { toast('You must have at least one account.', { variant: 'error' }); return; }
   const acct = accounts.find(a => a.id === id);
   const name = acct ? acct.name : 'this account';
   if (!confirm(`Delete "${name}"?\n\nAll transactions and categories in this account will be permanently deleted. This cannot be undone.`)) return;
@@ -4878,7 +5278,12 @@ async function _deleteAccount(id) {
     if (other) await switchAccount(other.id);
   }
 
-  const subColNames = ['transactions', 'pending'];
+  // DATA-1: 'categories' and 'settings' were missing. Firestore keeps
+  // subcollection documents when the parent doc is deleted, so categories/data
+  // and settings/general survived forever under a deleted account — unreachable
+  // from the UI and still billable. The confirm dialog explicitly promises
+  // categories are deleted, so this was also a false statement to the user.
+  const subColNames = ['transactions', 'pending', 'categories', 'settings'];
   for (const col of subColNames) {
     const q = window.query(window.collection(window.db, 'users', uid, 'accounts', id, col));
     const snap = await _once(q);
@@ -4896,3 +5301,5 @@ async function _deleteAccount(id) {
   updateAccountBadge();
   window.openAccountSwitcher();
 }
+// Exposed for regression tests (test/csv.test.mjs).
+window.splitCsvLine = splitCsvLine;

@@ -24,6 +24,13 @@ const SHELL_ASSETS = [
   '/auth.js',
   '/category-setup.js',
   '/theme.js',
+  // Added Phases 2-5. index.html loads these as classic scripts BEFORE app.js;
+  // without them a cold offline load leaves esc/Domain/Log/toast undefined and
+  // app.js throws on the blank page.
+  '/safe.js',
+  '/domain.js',
+  '/log.js',
+  '/ui.js',
   '/pwa.js',
   '/nlp.js',
   '/model.json',

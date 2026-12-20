@@ -6,10 +6,42 @@
   --bg-card:        #FFFFFF;
   --bg-input:       #F8F8FA;
   --bg-subtle:      #EDEDF0;
+  --bg-hover:       #F1F1F4;   /* UI-3: was referenced but never defined */
+
+  /* A11Y-3 text-safe variants — see docs/internal/DESIGN_TOKENS.md.
+     Keep --green/--red/--orange for fills, dots, chart series and tints;
+     use these wherever the colour carries TEXT. */
+  --green-text:     #007C4C;   /* 4.51:1 (was 1.87:1) */
+  --red-text:       #D51A1A;   /* 4.50:1 (was 3.35:1) */
+  --orange-text:    #966006;   /* 4.52:1 (was 1.84:1) */
+  --focus-ring:     #111111;
+  --border-interactive: #8A8A9A;   /* 3.40:1 — WCAG 1.4.11 control boundary */
+  --scrim:          rgba(0,0,0,.45);
+  --card-border:    transparent;   /* shadow carries elevation in light */
+  --card-shadow:    var(--shadow-sm);
+  --sheet-shadow:   0 -4px 40px rgba(0,0,0,.18);
+
+  /* RGB triples so tints compose from the SAME colour as the solid.
+     16 rgb(var(--green-rgb) / ...) fossils from an older palette previously sat
+     next to --green #00C97A, so a pill's fill and its text were different
+     greens. */
+  --green-rgb:      0 201 122;
+  --red-rgb:        232 69 69;
+  --orange-rgb:     245 158 11;
+  --ink-rgb:        17 17 17;
+
+  /* Type scale — nine steps replacing 34 ad-hoc sizes (DESIGN_SYSTEM.md). */
+  --fs-1: .6875rem; --fs-2: .75rem;  --fs-3: .8125rem;
+  --fs-4: .875rem;  --fs-5: 1rem;    --fs-6: 1.125rem;
+  --fs-7: 1.375rem; --fs-8: 1.75rem; --fs-9: 2.25rem;
+
+  /* Spacing scale — 4px rhythm replacing 15 ad-hoc gaps. */
+  --s-1: 4px;  --s-2: 8px;  --s-3: 12px; --s-4: 16px; --s-5: 20px;
+  --s-6: 24px; --s-7: 32px; --s-8: 40px; --s-9: 48px; --s-10: 64px;
 
   --text-1:         #111111;
-  --text-2:         #6B6B6B;
-  --text-3:         #AAAAAA;
+  --text-2:         #595959;   /* A11Y-3: 7.00:1, darkened to keep a tier above text-3 */
+  --text-3:         #6B6B6B;   /* A11Y-3: 4.85:1 (was 2.12:1 — failed AA) */
 
   --border:         #E6E6EA;
 
@@ -38,10 +70,26 @@
   --bg-card:        #181818;
   --bg-input:       #212121;
   --bg-subtle:      #1C1C1C;
+  --bg-hover:       #232323;
+
+  /* Dark theme: green and orange already clear AA against these surfaces;
+     only red needed lifting. */
+  --green-text:     #00C97A;
+  --red-text:       #EA5454;   /* 4.52:1 (was 4.12:1) */
+  --orange-text:    #E87A0F;
+  --focus-ring:     #FFFFFF;
+  --border-interactive: #6B6B6B;   /* 3.02:1 */
+  --scrim:          rgba(0,0,0,.62);
+  --card-border:    var(--border); /* border carries elevation in dark */
+  --card-shadow:    none;
+  /* UI-9: the hardcoded black sheet shadows were invisible against #0C0C0C,
+     so sheets lost their edge entirely in dark mode. */
+  --sheet-shadow:   0 -4px 40px rgba(0,0,0,.55);
+  --ink-rgb:        255 255 255;
 
   --text-1:         #FFFFFF;
-  --text-2:         #999999;
-  --text-3:         #505050;
+  --text-2:         #B3B3B3;   /* A11Y-3: 7.68:1 */
+  --text-3:         #888888;   /* A11Y-3: 4.54:1 (was 2.00:1 — failed AA) */
 
   --border:         #262626;
 
@@ -649,8 +697,8 @@ input[type="color"] {
 }
 .tx-queue-pill.tqp-synced {
   color: #065f46;
-  background: rgba(15,169,116,.1);
-  border: 1px solid rgba(15,169,116,.3);
+  background: rgb(var(--green-rgb) / .1);
+  border: 1px solid rgb(var(--green-rgb) / .3);
 }
 
 [data-theme="dark"] .tx-queue-pill.tqp-queued {
@@ -660,8 +708,8 @@ input[type="color"] {
 }
 [data-theme="dark"] .tx-queue-pill.tqp-synced {
   color: #34d399;
-  background: rgba(15,169,116,.15);
-  border: 1px solid rgba(15,169,116,.35);
+  background: rgb(var(--green-rgb) / .15);
+  border: 1px solid rgb(var(--green-rgb) / .35);
 }
 .tqp-dot {
   width: 5px; height: 5px;
@@ -670,7 +718,7 @@ input[type="color"] {
   background: #f59e0b;
   transition: background 0.5s ease;
 }
-.tqp-dot.tqp-dot-synced { background: #0FA974; }
+.tqp-dot.tqp-dot-synced { background: var(--green); }
 .tqp-text {
   transition: opacity 0.35s ease;
 }
@@ -966,7 +1014,7 @@ input[type="color"] {
   background: var(--bg-subtle);
   color: var(--text-2);
 }
-.cmp-result.pos { background: rgba(15,169,116,.1); color: var(--green); }
+.cmp-result.pos { background: rgb(var(--green-rgb) / .1); color: var(--green); }
 .cmp-result.neg { background: rgba(232,69,69,.1);  color: var(--red); }
 
 
@@ -1506,15 +1554,8 @@ input[type="color"] {
   background: var(--bg-page);
 }
 
-.auth-card {
-  background: var(--bg-card);
-  border: 1.5px solid var(--border);
-  border-radius: var(--r-xl);
-  padding: 40px 36px;
-  width: 100%;
-  max-width: 420px;
-  box-shadow: var(--shadow-md);
-}
+/* UI-14: duplicate .auth-card removed — the later block won anyway. */
+
 .auth-card h1 {
   font-size: 1.6rem;
   font-weight: 700;
@@ -1737,7 +1778,7 @@ input[type="number"] { -moz-appearance: textfield; appearance: textfield; }
   position: fixed;
   inset: 0;
   background:
-    radial-gradient(ellipse 80% 60% at 20% 10%, rgba(15,169,116,.07) 0%, transparent 70%),
+    radial-gradient(ellipse 80% 60% at 20% 10%, rgb(var(--green-rgb) / .07) 0%, transparent 70%),
     radial-gradient(ellipse 60% 50% at 80% 90%, rgba(232,69,69,.05) 0%, transparent 70%);
   pointer-events: none;
 }
@@ -1878,12 +1919,12 @@ input[type="number"] { -moz-appearance: textfield; appearance: textfield; }
 .forgot-success-icon {
   width: 52px; height: 52px;
   border-radius: 50%;
-  background: rgba(15,169,116,.12);
+  background: rgb(var(--green-rgb) / .12);
   color: var(--green);
   font-size: 1.5rem;
   display: flex; align-items: center; justify-content: center;
   margin: 0 auto 16px;
-  border: 2px solid rgba(15,169,116,.25);
+  border: 2px solid rgb(var(--green-rgb) / .25);
 }
 .forgot-success-title {
   font-weight: 700;
@@ -1975,13 +2016,13 @@ input[type="number"] { -moz-appearance: textfield; appearance: textfield; }
 .cp-success-icon {
   width: 56px; height: 56px;
   border-radius: 50%;
-  background: rgba(15,169,116,.12);
+  background: rgb(var(--green-rgb) / .12);
   color: var(--green);
   font-size: 1.6rem;
   font-weight: 700;
   display: flex; align-items: center; justify-content: center;
   margin: 0 auto 16px;
-  border: 2px solid rgba(15,169,116,.25);
+  border: 2px solid rgb(var(--green-rgb) / .25);
 }
 
 
@@ -2089,9 +2130,7 @@ input[type="number"] { -moz-appearance: textfield; appearance: textfield; }
   animation: spin 0.6s linear infinite;
 }
 
-@keyframes spin {
-  to { transform: rotate(360deg); }
-}
+
 
 /* Stat card skeleton: overrides .val spinner to a shimmer bar while data loads */
 .stat-card .val .loading-spinner {
@@ -3677,7 +3716,7 @@ input[type="number"] { -moz-appearance: textfield; appearance: textfield; }
 }
 .sheet-nlp-row:focus-within {
   border-color: var(--green);
-  box-shadow: 0 0 0 3px rgba(15,169,116,.18), 0 0 16px rgba(15,169,116,.12);
+  box-shadow: 0 0 0 3px rgb(var(--green-rgb) / .18), 0 0 16px rgb(var(--green-rgb) / .12);
 }
 .sheet-nlp-input {
   flex: 1;
@@ -3771,13 +3810,13 @@ input[type="number"] { -moz-appearance: textfield; appearance: textfield; }
 
 .sheet-nlp-success .sheet-nlp-row {
   border-color: var(--green) !important;
-  box-shadow: 0 0 0 3px rgba(15,169,116,.22), 0 0 18px rgba(15,169,116,.14) !important;
+  box-shadow: 0 0 0 3px rgb(var(--green-rgb) / .22), 0 0 18px rgb(var(--green-rgb) / .14) !important;
 }
 
 
 @keyframes nlpFillPulse {
-  0%   { box-shadow: 0 0 0 0 rgba(15,169,116,.4); }
-  70%  { box-shadow: 0 0 0 8px rgba(15,169,116,0); }
+  0%   { box-shadow: 0 0 0 0 rgb(var(--green-rgb) / .4); }
+  70%  { box-shadow: 0 0 0 8px rgb(var(--green-rgb) / 0); }
   100% { box-shadow: none; }
 }
 .nlp-filled { animation: nlpFillPulse .75s ease forwards; border-radius: var(--r-md); }
@@ -4203,4 +4242,335 @@ input[type="number"] { -moz-appearance: textfield; appearance: textfield; }
   .cat-palette-dot { width: 20px; height: 20px; }
   .cat-color-hex-input { font-size: .78rem; width: 80px; flex: 0 0 80px; }
   .color-pick-popover { width: calc(100vw - 32px); max-width: 280px; }
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   PHASE 4 — ACCESSIBILITY & PLATFORM
+   Appended deliberately so these rules win on source order without touching
+   the ~600 rules above. Each block names the roadmap item it closes.
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+/* ── A11Y-1: a visible focus indicator ──────────────────────────────────────
+   The app previously had ZERO :focus-visible rules and seven explicit
+   outline:none declarations, so keyboard navigation was literally invisible —
+   WCAG 2.4.7. :focus-visible (not :focus) means mouse users see nothing
+   change, so this costs the pointer experience nothing. */
+:where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+/* The colour-picker swatches killed their own ring and offered no replacement. */
+.cat-palette-dot:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 3px;
+}
+
+/* ── A11Y-2: closed overlays must leave the tab order ───────────────────────
+   All 13 overlays hid with opacity/transform/pointer-events only, so a
+   keyboard user tabbed through ~60 invisible controls (the whole settings
+   drawer, every modal, the change-password form) and a screen reader read
+   them as page content. visibility:hidden removes them from both the tab
+   order and the a11y tree while still allowing the CSS transition to run.   */
+.modal-backdrop,
+.import-backdrop,
+.addtx-backdrop,
+.acct-switcher-backdrop,
+.settings-drawer,
+.txd-panel,
+.undo-snackbar,
+.signout-toast {
+  visibility: hidden;
+  transition-property: opacity, transform, visibility;
+}
+.modal-backdrop.open, .modal-backdrop.show,
+.import-backdrop.open, .import-backdrop.show,
+.addtx-backdrop.open, .addtx-backdrop.show,
+.acct-switcher-backdrop.open, .acct-switcher-backdrop.show,
+.settings-drawer.open,
+.txd-panel.open,
+.undo-snackbar.show,
+.signout-toast.show {
+  visibility: visible;
+}
+
+/* ── A11Y-6: honour prefers-reduced-motion ─────────────────────────────────
+   14 @keyframes, 19 animations and 109 transitions ran unconditionally,
+   including two infinite ones. WCAG 2.3.3 / 2.2.2. Motion is reduced to
+   near-zero rather than removed, so state changes still register. */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+  /* Keep overlays usable: the visibility swap above must still apply. */
+  .modal-backdrop, .import-backdrop, .addtx-backdrop,
+  .acct-switcher-backdrop, .settings-drawer, .txd-panel,
+  .undo-snackbar, .signout-toast { transition-property: visibility; }
+}
+
+/* ── UI-12: hover states must not stick on touch ───────────────────────────
+   ~60 :hover rules applied on touch devices, where there is no pointer to
+   leave. Tapping a stat card left it lifted and shadowed until you tapped
+   elsewhere; tapping a palette dot left it scaled 1.22x over its neighbours.
+   The :active states already present cover touch feedback. */
+@media (hover: none) {
+  .btn:hover, .btn-sm:hover, .btn-settings:hover,
+  .stat-card:hover, .quick-cat-pill:hover, .cat-palette-dot:hover,
+  .sheet-nlp-send:hover, .btn-google:hover, .sidebar-item:hover,
+  .settings-row:hover, .tx-item:hover, .pending-add-btn:hover {
+    transform: none;
+  }
+}
+
+/* ── UI-2: iOS zooms on any input below 16px and never zooms back ──────────
+   Inputs were .95rem (15.2px). Tapping Amount in the add-transaction sheet
+   zoomed the viewport and cropped the sheet. Applied only to coarse pointers
+   so the desktop type scale is untouched. maximum-scale is deliberately NOT
+   used — it disables pinch zoom entirely. */
+@media (pointer: coarse) {
+  input, select, textarea,
+  .cat-budget-input, .cat-color-hex-input,
+  .import-textarea, .sheet-nlp-input,
+  .tx-date-field input[type="date"] {
+    font-size: 16px;
+  }
+}
+
+/* ── I3: touch targets ─────────────────────────────────────────────────────
+   .btn-sm is the Edit/Delete pair on EVERY transaction row at ~29px tall,
+   below the 44px guideline on the app's core list. The visual size is kept;
+   the hit area is extended with a pseudo-element so nothing shifts. */
+@media (pointer: coarse) {
+  .btn-sm { position: relative; }
+  .btn-sm::after {
+    content: '';
+    position: absolute;
+    inset: 50% 0 auto 0;
+    height: 44px;
+    transform: translateY(-50%);
+  }
+}
+
+/* ── I4 / I5: native-feel platform defaults ───────────────────────────────── */
+button, a, [role="button"], .bn-tab, .sidebar-item { touch-action: manipulation; }
+/* Long-pressing "Delete" selected the word instead of acting. */
+.btn, .btn-sm, .bn-tab, .bn-label, .sidebar-item, .settings-row,
+.nav-tab, .period-tab { -webkit-user-select: none; user-select: none; }
+/* Over-scrolling the transaction list triggered pull-to-refresh, reloading
+   the app and losing the current view — especially jarring in standalone. */
+html, body { overscroll-behavior-y: contain; }
+
+/* ── A11Y: screen-reader-only text ────────────────────────────────────────── */
+.sr-only {
+  position: absolute; width: 1px; height: 1px;
+  padding: 0; margin: -1px; overflow: hidden;
+  clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; border: 0;
+}
+.skip-link {
+  position: absolute; left: 8px; top: -60px; z-index: 10050;
+  background: var(--bg-card); color: var(--text-1);
+  padding: 10px 16px; border-radius: var(--r-sm);
+  border: 2px solid var(--focus-ring); font-weight: 600;
+  transition: top .15s ease;
+}
+.skip-link:focus { top: 8px; }
+
+/* ── UX-3: a real error state ──────────────────────────────────────────────
+   There was none. 18 catch blocks and not one rendered an error, so a failed
+   Firestore read was indistinguishable from "you have no data" — in a finance
+   app, the user may start re-entering data they already have. */
+.state-error {
+  text-align: center;
+  padding: 28px 20px;
+  color: var(--text-2);
+  font-size: .9rem;
+}
+.state-error .state-error-title {
+  display: block;
+  color: var(--red-text);
+  font-weight: 600;
+  margin-bottom: 6px;
+}
+.state-error .state-error-retry {
+  margin-top: 12px;
+  min-height: 40px;
+  padding: 8px 18px;
+  border-radius: var(--r-pill);
+  border: 1.5px solid var(--border);
+  background: transparent;
+  color: var(--text-1);
+  font-weight: 600;
+  cursor: pointer;
+}
+.state-error .state-error-retry:hover { background: var(--bg-hover); }
+
+/* ── A11Y-3: apply the text-safe variants where colour carries text ───────── */
+.stat-card.income .val, .tx-amount.income, .cf-pos,
+.sheet-nlp-label, .acct-switcher-check { color: var(--green-text); }
+.stat-card.expense .val, .tx-amount.expense, .cf-neg,
+.cmp-arrow.up, .tsc-budget.over, .settings-row.danger { color: var(--red-text); }
+.stat-card.pending .val, .pending-item .p-amount, .pending-top-amt { color: var(--orange-text); }
+
+/* ── UI-4: .btn-sm is a SIZE modifier, not a skin ──────────────────────────
+   .btn-sm (declared later than .btn-primary, equal specificity) re-set
+   background/color/border, so `btn btn-primary btn-sm` rendered identical to
+   `btn btn-secondary btn-sm`. In both NLP previews that made "Log All" and
+   "Cancel" pixel-identical — the only place in the app where the primary CTA
+   had no visual weight. */
+.btn.btn-primary.btn-sm {
+  background: var(--ink);
+  color: var(--ink-fg);
+  border: none;
+}
+.btn.btn-primary.btn-sm:hover {
+  background: var(--ink);
+  color: var(--ink-fg);
+  border: none;
+}
+
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   PHASE 5 — DESIGN SYSTEM
+   Appended so these rules win on source order without rewriting the ~600
+   rules above. Each block names the audit item it closes.
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+/* ── UI-5 / UI-6: ONE mobile/desktop boundary ───────────────────────────────
+   Sheets flipped to centred modals at 599/600 while navigation flipped at
+   768/769. Across the whole 600-768px band (iPad portrait, large Android
+   landscape, foldables) the add-transaction sheet therefore rendered as a
+   centred desktop modal at z-index 800 while the MOBILE bottom nav floated
+   over it at 950 — unblurred and still clickable. The snackbar had the same
+   split and landed on top of the nav, covering two tabs for the full 4s undo
+   window. The breakpoint is now 768/769 everywhere, matching navigation. */
+@media (min-width: 600px) and (max-width: 768px) {
+  /* Keep sheets as sheets through the whole mobile band. */
+  .addtx-panel, .txd-panel, .import-panel, .acct-switcher-panel {
+    position: fixed; left: 0; right: 0; bottom: 0; top: auto;
+    width: 100%; max-width: none;
+    transform: translate3d(0, 102%, 0);
+    border-radius: var(--r-xl) var(--r-xl) 0 0;
+  }
+  .addtx-panel.open, .txd-panel.open,
+  .import-panel.open, .acct-switcher-panel.open { transform: translate3d(0, 0, 0); }
+
+  /* Clear the bottom nav, which is still displayed up to 768px. */
+  .addtx-panel, .txd-panel, .import-panel, .acct-switcher-panel {
+    padding-bottom: calc(104px + env(safe-area-inset-bottom, 0px));
+  }
+  /* The drag handle is styled only <=599px; show it through the band. */
+  .drag-handle { display: block; }
+  /* Found by visual inspection at 700px: .stats-row uses
+     auto-fit minmax(200px,1fr), which yields THREE columns for FOUR cards
+     between 641-768px, leaving 'Pending' orphaned on its own row beside a
+     large empty gap. The existing 2-column override stopped at 640px — a gap
+     left by the old 599/600 vs 768/769 split. 2x2 is the right layout for the
+     whole mobile band. */
+  .stats-row { grid-template-columns: 1fr 1fr; }
+
+  /* Snackbar must sit ABOVE the nav band, not on it. */
+  .undo-snackbar { bottom: calc(100px + env(safe-area-inset-bottom, 0px)); }
+}
+
+/* Off-by-one: this was the file's only max-width:600 query, so at exactly
+   600px it fired together with every min-width:600 desktop rule. */
+@media (max-width: 600px) and (min-width: 600px) {
+  .insights-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+/* ── UI-8: scrim unification ────────────────────────────────────────────────
+   Three different dim values (.45 / .52 / .55) across overlays that appear in
+   the same flow. One token, theme-aware. */
+.modal-backdrop::before, .addtx-backdrop::before, .import-backdrop::before,
+.acct-switcher-backdrop::before, .settings-backdrop::before,
+#catSuggestionModal::before { background: var(--scrim); }
+
+/* ── Card elevation: one strategy ───────────────────────────────────────────
+   .card/.stat-card used transparent-border + shadow (needing a dark override),
+   while six sibling components used a visible border in BOTH themes. On the
+   Analytics view three elevation treatments appeared in one grid column. */
+.card, .stat-card, .cmp-card, .chart-wrap, .monthly-summary,
+.insight-card, .yearly-wrap, .date-row {
+  border: 1.5px solid var(--card-border);
+  box-shadow: var(--card-shadow);
+}
+
+/* ── UI-9: dark-mode defects ────────────────────────────────────────────── */
+.addtx-panel, .txd-panel, .import-panel { box-shadow: var(--sheet-shadow); }
+/* The snackbar's background is var(--ink) — WHITE in dark mode — so a
+   white-at-35% border and a white-at-45% progress bar both vanished. */
+[data-theme="dark"] .undo-snack-btn { border-color: rgb(0 0 0 / .35); color: var(--ink-fg); }
+[data-theme="dark"] .undo-snack-btn:hover { background: rgb(0 0 0 / .12); }
+[data-theme="dark"] .undo-snack-progress { background: rgb(0 0 0 / .45); }
+
+/* ── Control boundaries (WCAG 1.4.11) ───────────────────────────────────────
+   --border is 1.07:1 against the page — fine as a decorative divider, but it
+   was also the ONLY focus signal on inputs, so focus was undetectable. */
+input, select, textarea { border-color: var(--border-interactive); }
+input:focus, select:focus, textarea:focus {
+  border-color: var(--ink);
+  box-shadow: 0 0 0 3px rgb(var(--ink-rgb) / .10);
+}
+
+/* ── UI-10: category badges must stay legible ───────────────────────────────
+   .tx-badge used the raw category colour for BOTH fill and text, so a pastel
+   category rendered near-white on near-white in light mode, and a slate one
+   disappeared in dark. The tint stays; the text takes a readable colour. */
+.tx-badge { color: var(--text-1) !important; font-weight: 600; }
+
+/* ── Loading skeletons (UX-2) ───────────────────────────────────────────────
+   Empty states shipped as the INITIAL DOM, so every cold load said
+   "No pending amounts" / "No expenses this month" for the length of the
+   Firestore round-trip, then contradicted itself. A skeleton says
+   "loading" without asserting anything false about the user's data. */
+.skel-line {
+  height: 12px; border-radius: 6px; margin: 10px 0;
+  background: linear-gradient(90deg, var(--bg-subtle) 25%, var(--bg-hover) 37%, var(--bg-subtle) 63%);
+  background-size: 400% 100%;
+  animation: skel-shimmer 1.4s ease infinite;
+}
+.skel-line.w-60 { width: 60%; } .skel-line.w-40 { width: 40%; }
+
+/* ── Form field states (§6) ─────────────────────────────────────────────── */
+.field-error {
+  display: block; margin-top: var(--s-1);
+  color: var(--red-text); font-size: var(--fs-2); font-weight: 500;
+}
+input.is-invalid, select.is-invalid, textarea.is-invalid {
+  border-color: var(--red-text);
+}
+.field label .req { color: var(--red-text); margin-left: 2px; }
+
+/* ── Toast (§9, UX-1) ───────────────────────────────────────────────────────
+   Replaces native alert() — an OS dialog that blocks the main thread, cannot
+   be themed, shows the origin hostname on iOS, and cannot be dismissed by
+   tapping outside. 13 of them shipped, five for form validation. */
+.toast-host {
+  position: fixed; left: 50%; transform: translateX(-50%);
+  bottom: calc(100px + env(safe-area-inset-bottom, 0px));
+  z-index: 10040; display: flex; flex-direction: column; gap: var(--s-2);
+  width: min(420px, calc(100vw - 32px)); pointer-events: none;
+}
+@media (min-width: 769px) { .toast-host { bottom: var(--s-6); } }
+.toast {
+  pointer-events: auto;
+  display: flex; align-items: flex-start; gap: var(--s-3);
+  background: var(--bg-card); color: var(--text-1);
+  border: 1.5px solid var(--border);
+  border-left: 4px solid var(--text-2);
+  border-radius: var(--r-md); padding: var(--s-3) var(--s-4);
+  box-shadow: var(--shadow-lg); font-size: var(--fs-4);
+  opacity: 0; transform: translateY(8px);
+  transition: opacity .18s ease, transform .18s ease;
+}
+.toast.show { opacity: 1; transform: translateY(0); }
+.toast.error { border-left-color: var(--red-text); }
+.toast.success { border-left-color: var(--green-text); }
+.toast-msg { flex: 1; }
+.toast-close {
+  background: none; border: none; color: var(--text-3);
+  font-size: var(--fs-5); line-height: 1; cursor: pointer; padding: 0 2px;
 }

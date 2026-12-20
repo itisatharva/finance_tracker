@@ -1,26 +1,7 @@
 // ES module — DOM is always ready. Never use DOMContentLoaded here.
 
-const DEFAULTS = {
-  expense: [
-    { name: 'Food & Dining',    color: '#E84545', budget: null },
-    { name: 'Transport',        color: '#f97316', budget: null },
-    { name: 'Shopping',         color: '#ec4899', budget: null },
-    { name: 'Bills & Utilities',color: '#f59e0b', budget: null },
-    { name: 'Entertainment',    color: '#a855f7', budget: null },
-    { name: 'Healthcare',       color: '#14b8a6', budget: null },
-    { name: 'Education',        color: '#3b82f6', budget: null },
-    { name: 'Travel',           color: '#06b6d4', budget: null },
-    { name: 'Other Expenses',            color: '#6b7280', budget: null },
-  ],
-  income: [
-    { name: 'Salary',     color: '#0FA974', budget: null },
-    { name: 'Freelance',  color: '#3b82f6', budget: null },
-    { name: 'Business',   color: '#8b5cf6', budget: null },
-    { name: 'Investment', color: '#06b6d4', budget: null },
-    { name: 'Gift',       color: '#ec4899', budget: null },
-    { name: 'Other Income',      color: '#6366f1', budget: null },
-  ],
-};
+// DATA-8: moved to public/domain.js (single source of truth).
+const DEFAULTS = window.Domain.cloneDefaults();
 
 const cats = {
   expense: DEFAULTS.expense.map(c => ({ ...c })),
@@ -276,12 +257,17 @@ function renderLists() {
       // Info + optional budget
       const infoEl = document.createElement('div');
       infoEl.className = 'cat-info';
+      // SEC-4: cat.name was interpolated RAW into both the text node and the
+      // inline oninput= attribute. esc() lives in app.js, which this page never
+      // loads — hence the shared public/safe.js.
+      infoEl.innerHTML = `<span class="cat-name">${esc(cat.name)}</span>`;
       if (type === 'expense') {
-        infoEl.innerHTML = `<span class="cat-name">${cat.name}</span>
-          <input type="number" value="${cat.budget || ''}" placeholder="Budget" class="cat-budget-input" min="0" step="0.01"
-                 oninput="updateBudget('${type}','${cat.name.replace(/'/g, "\\'")}',this.value)">`;
-      } else {
-        infoEl.innerHTML = `<span class="cat-name">${cat.name}</span>`;
+        const bIn = document.createElement('input');
+        bIn.type = 'number'; bIn.className = 'cat-budget-input';
+        bIn.placeholder = 'Budget'; bIn.min = '0'; bIn.step = '0.01';
+        bIn.value = cat.budget || '';
+        bIn.addEventListener('input', () => window.updateBudget(type, cat.name, bIn.value));
+        infoEl.appendChild(bIn);
       }
       div.appendChild(infoEl);
 
@@ -342,11 +328,11 @@ window.addCat = function(type) {
 
 window.saveAndContinue = async function() {
   if (!cats.expense.length) {
-    alert('Please add at least one expense category.');
+    toast('Please add at least one expense category.', { variant: 'error' });
     return;
   }
   if (!cats.income.length) {
-    alert('Please add at least one income category.');
+    toast('Please add at least one income category.', { variant: 'error' });
     return;
   }
   await persist(cats.expense, cats.income);
@@ -363,7 +349,7 @@ async function persist(expenseList, incomeList) {
   let attempts = 0;
   while (!(window.auth && window.auth.currentUser && window.setDoc && window.db)) {
     if (++attempts > 100) {
-      alert('Firebase not ready — please reload.');
+      toast('Firebase not ready — please reload.', { variant: 'error' });
       if (btn) { btn.disabled = false; btn.textContent = 'Continue →'; }
       return;
     }
@@ -407,8 +393,8 @@ async function persist(expenseList, incomeList) {
     window._authHandled = true;
     window.location.replace('index.html');
   } catch (e) {
-    console.error('category-setup save failed:', e);
-    alert('Could not save: ' + e.message);
+    Log.error('setup', 'category save failed', { error: e });
+    toast('Could not save: ' + e.message, { variant: 'error' });
     if (btn) { btn.disabled = false; btn.textContent = 'Continue →'; }
   }
 }

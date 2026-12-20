@@ -1,0 +1,155 @@
+# Design System
+
+The reusable visual language for Finance Tracker. Three layers — **primitive → semantic → component** — so a theme swap changes one layer and nothing else.
+
+**Status:** tokens and scales implemented in `public/styles.css`. Migration of existing rules onto the scales is **partial and deliberate** — see §Migration policy.
+
+> **This is not a rebrand.** The product's existing identity — DM Sans, the near-black `--ink` primary, the vivid green/red/orange status trio, the generous `--r-xl` card radius, the sheet-on-mobile/modal-on-desktop pattern — is preserved. What changes is *consistency*: the same decision made once instead of 34 times.
+
+---
+
+## Design direction
+
+The app is a **personal finance tool used daily, often one-handed, often in a hurry**. That dictates the direction more than taste does:
+
+| Principle | Consequence |
+|---|---|
+| **Numbers are the content** | Amounts get the strongest weight and the highest contrast. Decoration never competes with a figure. |
+| **Calm by default, loud only for money** | One near-black primary (`--ink`) carries actions. Colour is reserved for income / expense / pending — it *means* something, so it cannot be spent on ornament. |
+| **Dense but not cramped** | A finance dashboard is a table of facts. Tighten rhythm rather than adding whitespace that pushes figures below the fold. |
+| **Touch-first, desktop-capable** | Mobile is the primary surface. Desktop gets more columns, not a different product. |
+| **Motion explains, never entertains** | The existing motion work is genuinely good and stays as-is. |
+
+---
+
+## Layer 1 — Primitives
+
+Raw values. Never referenced directly by a component.
+
+### Colour
+
+```
+Neutrals   #111111  #595959  #6B6B6B  #888888  #B3B3B3  #E6E6EA  #F4F4F7  #FFFFFF
+Dark       #0C0C0C  #181818  #1C1C1C  #212121  #262626
+Green      #00C97A (fill)   #007C4C (text, light)
+Red        #E84545 (fill)   #D51A1A (text, light)   #EA5454 (text, dark)
+Orange     #F59E0B (fill)   #966006 (text, light)   #E87A0F (dark)
+```
+
+Every value is also exposed as an RGB triple (`--green-rgb: 0 201 122`) so tints can be written `rgb(var(--green-rgb) / .1)` instead of hardcoding a second, different green — which is exactly how 16 `rgba(15,169,116,…)` fossils from a previous palette survived next to `--green: #00C97A`.
+
+### Type scale
+
+The file had **34 distinct font sizes**, including six inside a 0.06rem band (`.82 .83 .84 .85 .875 .88`). Six sizes that close is not a hierarchy; it guarantees that two labels which should match differ by half a pixel. Collapsed to nine steps:
+
+| Token | rem | px | Use |
+|---|---|---|---|
+| `--fs-1` | 0.6875 | 11 | micro-labels, nav labels |
+| `--fs-2` | 0.75 | 12 | meta, timestamps, hints |
+| `--fs-3` | 0.8125 | 13 | secondary body, table cells |
+| `--fs-4` | 0.875 | 14 | body, buttons, inputs |
+| `--fs-5` | 1 | 16 | emphasised body, card titles |
+| `--fs-6` | 1.125 | 18 | section headings |
+| `--fs-7` | 1.375 | 22 | panel titles |
+| `--fs-8` | 1.75 | 28 | view titles |
+| `--fs-9` | 2.25 | 36 | hero figures |
+
+Weights: `400` body · `500` medium · `600` labels and list primaries · `700` figures. Nothing else.
+
+### Spacing scale
+
+15 ad-hoc gap values and 40+ padding combinations, including `gap: 7px`, `padding: 9px 22px`, `margin-bottom: 13px`. A 4px scale:
+
+| Token | px | | Token | px |
+|---|---|---|---|---|
+| `--s-1` | 4 | | `--s-6` | 24 |
+| `--s-2` | 8 | | `--s-7` | 32 |
+| `--s-3` | 12 | | `--s-8` | 40 |
+| `--s-4` | 16 | | `--s-9` | 48 |
+| `--s-5` | 20 | | `--s-10` | 64 |
+
+Sub-4px values (hairlines, dot offsets) stay literal — they are optical, not rhythmic.
+
+### Radius & elevation
+
+`--r-sm 8` · `--r-md 12` · `--r-lg 16` · `--r-xl 24` · `--r-pill 999`.
+Nesting rule: an outer container is rounder than the rows inside it. This was already the intent and is preserved.
+
+---
+
+## Layer 2 — Semantic
+
+What the token *means*, not what it looks like. This layer is why ~11 of the 18 `[data-theme="dark"]` overrides were unnecessary: the old token set stopped at raw colours and never reached roles, so every component invented its own dark escape hatch.
+
+| Token | Role |
+|---|---|
+| `--bg-page` `--bg-card` `--bg-input` `--bg-subtle` `--bg-hover` | surfaces |
+| `--text-1` `--text-2` `--text-3` | three distinct, all ≥4.5:1 in both themes |
+| `--green-text` `--red-text` `--orange-text` | colour carrying **text** |
+| `--green` `--red` `--orange` | colour as **fill** — bars, dots, chart series, tints |
+| `--ink` `--ink-fg` | primary action |
+| `--border` | decorative dividers |
+| `--border-interactive` | control boundaries (≥3:1, WCAG 1.4.11) |
+| `--focus-ring` | one ring, both themes |
+| `--scrim` | overlay dim — replaces three different values (.45/.52/.55) |
+| `--card-border` | `transparent` light, `var(--border)` dark |
+| `--sheet-shadow` | theme-aware; the hardcoded black shadows were invisible on dark |
+
+**The fill/text split is the single most important rule here.** `--green` at `#00C97A` is 1.99:1 on the page background — fine as a progress bar, unreadable as a number. Use `--green-text` whenever the colour *is* the text.
+
+---
+
+## Layer 3 — Components
+
+### Button
+
+| | Default | Hover | Active | Disabled | Focus |
+|---|---|---|---|---|---|
+| **Primary** | `--ink` / `--ink-fg` | lift 1px | no lift | 50% opacity | 2px `--focus-ring`, 2px offset |
+| **Secondary** | transparent, `--border` | `--bg-hover` | — | 50% | same |
+| **Danger** | `--red-fill-strong` / white | darken | — | 50% | same |
+| **Ghost** (`.btn-sm`) | transparent, `--border` | `--bg-hover` | — | 50% | same |
+
+`.btn-sm` is a **size** modifier only. It previously re-set background/colour/border and, being declared later at equal specificity, silently defeated `.btn-primary` — making "Log All" identical to "Cancel".
+
+Minimum hit area **44×44** on coarse pointers, via a pseudo-element so the visual size is unchanged.
+
+### Surfaces
+
+One elevation strategy: **shadow in light, border in dark**. That was already the `.card` intent; six other card-like components (`.cmp-card`, `.chart-wrap`, `.monthly-summary`, `.insight-card`, `.yearly-wrap`, `.date-row`) used a visible border in both themes, so three elevation treatments appeared in one grid column. `--card-border` + `--card-shadow` unify them.
+
+### Overlays
+
+Bottom sheet ≤768px, centred modal ≥769px. Both get: `--scrim`, Escape, focus trap, focus restore, `visibility:hidden` when closed.
+
+**The breakpoint is 768/769 everywhere.** Sheets previously flipped at 599/600 while navigation flipped at 768/769, so the entire 600–768 band rendered a desktop modal *underneath* the mobile bottom nav.
+
+### State components
+
+| State | Pattern |
+|---|---|
+| Loading | shimmer skeleton matching the final shape — never an empty state |
+| Empty | icon + title + one-line body + action where one exists |
+| Filtered-empty | as empty, plus **Clear filters** |
+| Error | `.state-error` — title, cause, **Retry** |
+
+"No pending amounts" showing during load is a false statement to the user: it says the data is gone, then contradicts itself.
+
+---
+
+## Migration policy
+
+Tokens and scales are **declared and available**. Existing rules are migrated only where the change is verifiable without a browser:
+
+**Migrated** — palette fossils, semantic tokens, breakpoints, dark-mode defects, duplicate blocks, button skins, contrast.
+
+**Not migrated** — the 34 font sizes and 15 gap values are *not* force-mapped onto the scales. Rewriting 600+ declarations blind would be precisely the "uncontrolled visual redesign" the phase rules prohibit, and there is no browser here to catch the regressions.
+
+**Rule going forward:** new and edited rules use `--fs-*` / `--s-*`. The scales converge as the file is touched, with each change visually checkable in isolation.
+
+---
+
+## References
+
+Contrast arithmetic and the solver output: [DESIGN_TOKENS.md](DESIGN_TOKENS.md).
+Outstanding visual findings: [UI_UX_AUDIT.md](UI_UX_AUDIT.md).

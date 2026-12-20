@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Finance Tracker</title>
   <link rel="manifest" href="/manifest.json" />
   <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
@@ -43,7 +43,7 @@
 
     <form class="auth-form" id="signinForm" novalidate>
       <div class="field">
-        <label>Email</label>
+        <label for="siEmail">Email</label>
         <input type="email" id="siEmail" placeholder="you@email.com" autocomplete="email" />
       </div>
       <div class="field">
@@ -70,7 +70,7 @@
     <div id="forgotFormWrap" style="transition:opacity .2s ease, transform .2s ease;">
       <form class="auth-form" id="forgotForm" novalidate>
         <div class="field">
-          <label>Email</label>
+          <label for="fpEmail">Email</label>
           <input type="email" id="fpEmail" placeholder="you@email.com" autocomplete="email" />
         </div>
         <button type="submit" class="btn btn-primary w-full auth-btn" id="forgotBtn">Send Reset Link</button>
@@ -109,15 +109,15 @@
 
     <form class="auth-form" id="signupForm" novalidate>
       <div class="field">
-        <label>Email</label>
+        <label for="suEmail">Email</label>
         <input type="email" id="suEmail" placeholder="you@email.com" autocomplete="email" />
       </div>
       <div class="field">
-        <label>Password</label>
+        <label for="suPass">Password</label>
         <input type="password" id="suPass" placeholder="Min. 6 characters" autocomplete="new-password" />
       </div>
       <div class="field">
-        <label>Confirm Password</label>
+        <label for="suPass2">Confirm Password</label>
         <input type="password" id="suPass2" placeholder="Repeat password" autocomplete="new-password" />
       </div>
       <button type="submit" class="btn btn-join w-full auth-btn" id="signupBtn">Join</button>
