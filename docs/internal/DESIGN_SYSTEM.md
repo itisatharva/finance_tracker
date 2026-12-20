@@ -2,7 +2,9 @@
 
 The reusable visual language for Finance Tracker. Three layers — **primitive → semantic → component** — so a theme swap changes one layer and nothing else.
 
-**Status:** tokens and scales implemented in `public/styles.css`. Migration of existing rules onto the scales is **partial and deliberate** — see §Migration policy.
+**Status:** superseded in part by **`public/theme.css`** (Visual System v2, 2026-12-20) — a Swiss-minimal reskin layered over `styles.css`.
+
+> **Why a layer, not a markup rewrite.** `app.js` queries **226 element IDs and 88 classes**; `index.html` carries 253 classes across 853 rules. Rewriting that blind is exactly how this project shipped a blank production page. `theme.css` changes the visual language completely while touching no hook, and reverts by deleting one `<link>`.
 
 > **This is not a rebrand.** The product's existing identity — DM Sans, the near-black `--ink` primary, the vivid green/red/orange status trio, the generous `--r-xl` card radius, the sheet-on-mobile/modal-on-desktop pattern — is preserved. What changes is *consistency*: the same decision made once instead of 34 times.
 
@@ -153,3 +155,37 @@ Tokens and scales are **declared and available**. Existing rules are migrated on
 
 Contrast arithmetic and the solver output: [DESIGN_TOKENS.md](DESIGN_TOKENS.md).
 Outstanding visual findings: [UI_UX_AUDIT.md](UI_UX_AUDIT.md).
+
+
+---
+
+## Visual System v2 (`public/theme.css`)
+
+Direction taken from the `ui-ux-pro-max` design system — **"Minimalism & Swiss Style"**, which it ranks best-for-dashboards. Three of its outputs were **rejected**, because a dataset recommendation is not an instruction:
+
+| Skill output | Decision |
+|---|---|
+| Style: Swiss minimalism, grid-based, high contrast | **Accepted** — matches a ledger |
+| Type: Caveat / Quicksand (handwritten, "personal blogs, invitations") | **Rejected** — fights a product whose content is numbers; DM Sans kept |
+| Palette: trust-blue `#1E40AF` on `#0F172A` | **Rejected** — discards the existing green/red/amber semantics for a colour with no meaning here |
+| Pattern: "Product Demo + Features" (Hero → video → CTA) | **Rejected** — a landing-page structure, not an app dashboard |
+
+### What changed
+
+- **Structure over shadow.** Cards are hairline-bordered and flat. Swiss layouts are built from rules.
+- **Chrome is monochrome.** Colour is spent only on income / expense / pending. Category badges went from coloured tints to neutral, so nothing competes with a figure.
+- **Tabular numerals** on every amount. Proportional digits make a column of figures shift width as values change — the most visible typographic failure in a ledger.
+- **Labels as signage** — 11px, 600, `.07em` tracking, uppercase, so they stop competing with the number they describe.
+- **Lists are rules, not cards.** Transaction and pending rows are separated by hairlines instead of chunky filled blocks: denser, calmer, far easier to scan.
+- **Tighter radius family** (8/10/14/18) — less bubbly, more instrument.
+
+### Mobile / PWA
+
+- **2-up stat grid** with Balance and Pending spanning. Measured at 375px, the previous single column rendered each card ~320px tall, so four cards filled the entire first screen before a single transaction. Balance spans because it is the headline figure, not a peer.
+- Safe-area insets on nav and sheets (these only resolve because `viewport-fit=cover` is now set).
+- `display-mode: standalone` gets its own top inset — no browser chrome to borrow.
+- 16px inputs on coarse pointers; 44px minimum control height.
+
+### Enforced by tests
+
+`test/theme.test.mjs` **computes** contrast ratios from the declared tokens rather than asserting a fixed number, so a palette tweak that drops below AA fails the build. It caught light `--text-3` at 4.24:1 during this work. It also pins the fill/text split, tabular numerals, hairline surfaces, the 2-up grid, load order, precaching and safe areas.

@@ -20,6 +20,7 @@ const SHELL_ASSETS = [
   '/category-setup.html',
   '/404.html',
   '/styles.css',
+  '/theme.css',
   '/app.js',
   '/auth.js',
   '/category-setup.js',

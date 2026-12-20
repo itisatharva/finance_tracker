@@ -1,0 +1,421 @@
+/* ═══════════════════════════════════════════════════════════════════════════
+   FINANCE TRACKER — VISUAL SYSTEM v2
+   Swiss-minimal reskin. Loaded after styles.css.
+
+   DIRECTION
+   The product is a ledger. Numbers are the content; everything else is
+   scaffolding. So: monochrome chrome, hairline structure instead of soft
+   shadows, and colour spent only where it carries meaning (income / expense /
+   pending). Style direction from the ui-ux-pro-max design system
+   ("Minimalism & Swiss Style" — grid-based, high contrast, best for
+   dashboards). Its font pairing (Caveat/Quicksand) and trust-blue palette were
+   rejected: handwritten type and a blue primary fight a finance ledger and
+   discard the product's existing identity.
+
+   WHY A LAYER, NOT A REWRITE
+   app.js queries 226 element IDs and 88 classes. index.html carries 253
+   classes across 853 existing rules. Rewriting that markup blind is how you
+   ship a silent breakage — which this project did once already. This layer
+   changes the visual language completely while touching no hook, and can be
+   reverted by deleting one <link>.
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+/* ── 1. FOUNDATION ───────────────────────────────────────────────────────── */
+:root {
+  /* Surfaces: flatter, with one clear step between page and card. */
+  --bg-page:   #FAFAFA;
+  --bg-card:   #FFFFFF;
+  --bg-input:  #F4F4F5;
+  --bg-subtle: #F0F0F1;
+  --bg-hover:  #EDEDEF;
+
+  /* Structure. Swiss layouts are built from rules, not shadows. */
+  --hairline:       #E4E4E7;
+  --hairline-strong:#D4D4D8;
+  --border:         var(--hairline);
+  --card-border:    var(--hairline);
+  --card-shadow:    none;
+
+  /* Ink */
+  --text-1: #09090B;
+  --text-2: #52525B;
+  --text-3: #6D6D75;   /* 4.50:1 on the subtle surface — #71717A was 4.24 */
+  --ink:    #09090B;
+  --ink-fg: #FFFFFF;
+
+  --focus-ring: #09090B;
+
+  /* Money. Fill stays vivid; text variants carry the contrast. */
+  --green:        #00A96A;
+  --green-text:   #00703F;
+  --green-soft:   rgb(0 169 106 / .10);
+  --red:          #E5484D;
+  --red-text:     #C62A2F;
+  --red-soft:     rgb(229 72 77 / .10);
+  --orange:       #F0A020;
+  --orange-text:  #8A5A00;
+  --orange-soft:  rgb(240 160 32 / .12);
+
+  --scrim: rgb(9 9 11 / .40);
+
+  /* One radius family — tight, not bubbly. */
+  --r-sm: 8px;  --r-md: 10px;  --r-lg: 14px;  --r-xl: 18px;  --r-pill: 999px;
+
+  --sheet-shadow: 0 -1px 0 var(--hairline), 0 -24px 48px rgb(9 9 11 / .10);
+}
+
+[data-theme="dark"] {
+  --bg-page:   #0A0A0B;
+  --bg-card:   #141416;
+  --bg-input:  #1C1C1F;
+  --bg-subtle: #19191C;
+  --bg-hover:  #232327;
+
+  --hairline:        #26262A;
+  --hairline-strong: #35353B;
+  --border:          var(--hairline);
+  --card-border:     var(--hairline);
+  --card-shadow:     none;
+
+  --text-1: #FAFAFA;
+  --text-2: #A1A1AA;
+  --text-3: #8A8A93;
+  --ink:    #FAFAFA;
+  --ink-fg: #09090B;
+
+  --focus-ring: #FAFAFA;
+
+  --green:       #2DD48F;
+  --green-text:  #3BE09B;
+  --green-soft:  rgb(45 212 143 / .14);
+  --red:         #FF6369;
+  --red-text:    #FF7A7F;
+  --red-soft:    rgb(255 99 105 / .14);
+  --orange:      #FFB224;
+  --orange-text: #FFC453;
+  --orange-soft: rgb(255 178 36 / .14);
+
+  --scrim: rgb(0 0 0 / .62);
+  --sheet-shadow: 0 -1px 0 var(--hairline), 0 -24px 48px rgb(0 0 0 / .55);
+}
+
+/* ── 2. TYPE ─────────────────────────────────────────────────────────────── */
+body {
+  background: var(--bg-page);
+  color: var(--text-1);
+  font-family: 'DM Sans', system-ui, -apple-system, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  letter-spacing: -0.011em;
+}
+
+/* Tabular figures everywhere a number appears. Without this, digits have
+   different widths and every amount in a column jitters as values change —
+   the single most visible typographic failure in a ledger. */
+.val, .tx-amount, .tx-balance, .p-amount, .pending-top-amt, .tsc-amt, .tsc-budget,
+.b-amount, .cmp-value, .ms-val, .monthly-val, .yearly-tbl td, .cashflow-tbl td,
+.insight-value, .acct-switcher-name, input[type="number"], .nlp-preview-amt,
+.stat-card .val, .tx-row .tx-amount, .total-col {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: 'tnum' 1, 'cv05' 1;
+}
+
+/* Labels: small, uppercase, tracked — Swiss signage, and they stop competing
+   with the figure they describe. */
+.lbl, .section-label, .txd-label, .insight-label, .field label,
+.import-field-label, .acct-switcher-head h2 {
+  font-size: .6875rem;
+  font-weight: 600;
+  letter-spacing: .07em;
+  text-transform: uppercase;
+  color: var(--text-3);
+}
+
+.val, .stat-card .val {
+  font-size: 1.625rem;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  line-height: 1.1;
+}
+
+.card h2, .top-spending-head h2, .modal-head h2 {
+  font-size: 1rem;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+}
+
+.view-header h1 { font-size: 1.5rem; font-weight: 700; letter-spacing: -0.03em; }
+
+/* ── 3. SURFACES ─────────────────────────────────────────────────────────── */
+/* One treatment, applied uniformly. Previously three different elevation
+   models appeared in a single grid column. */
+.card, .stat-card, .cmp-card, .chart-wrap, .monthly-summary, .insight-card,
+.yearly-wrap, .date-row, .top-spending-card, .pending-card {
+  background: var(--bg-card);
+  border: 1px solid var(--card-border);
+  border-radius: var(--r-lg);
+  box-shadow: none;
+}
+
+.stat-card {
+  padding: 16px 18px 0;
+  border-radius: var(--r-lg);
+  overflow: hidden;
+  transition: border-color .18s ease, background .18s ease;
+}
+.stat-card .stat-top { margin-bottom: 10px; }
+
+@media (hover: hover) {
+  .stat-card:hover { border-color: var(--hairline-strong); transform: none; }
+}
+.stat-card:active { background: var(--bg-subtle); }
+
+/* ── 4. MONEY SEMANTICS ──────────────────────────────────────────────────── */
+.stat-card.income  .val, .tx-amount.income,  .cf-pos { color: var(--green-text); }
+.stat-card.expense .val, .tx-amount.expense, .cf-neg { color: var(--red-text); }
+.stat-card.pending .val, .p-amount, .pending-top-amt  { color: var(--orange-text); }
+.stat-card.balance .val { color: var(--text-1); }
+
+/* ── 5. LISTS — the core surface of the product ──────────────────────────── */
+/* Rows are separated by rules, not by gaps and cards. Denser, calmer, and far
+   easier to scan down a column of figures. */
+.tx-row { margin: 0; }
+.tx-item {
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--hairline);
+  border-radius: 0;
+  padding: 14px 4px;
+  transition: background .15s ease;
+}
+.tx-row:last-child .tx-item { border-bottom: 0; }
+@media (hover: hover) { .tx-item:hover { background: var(--bg-subtle); } }
+.tx-item:active { background: var(--bg-hover); }
+
+.tx-badge {
+  background: var(--bg-subtle) !important;
+  color: var(--text-2) !important;
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-sm);
+  font-size: .6875rem;
+  font-weight: 600;
+  letter-spacing: .01em;
+  padding: 3px 8px;
+}
+
+.tx-amount { font-size: 1rem; font-weight: 650; letter-spacing: -0.02em; }
+.tx-cat    { font-size: .875rem; font-weight: 600; color: var(--text-1); }
+.tx-note   { font-size: .8125rem; color: var(--text-2); }
+.tx-date, .tx-balance { font-size: .75rem; color: var(--text-3); }
+
+.pending-item, .breakdown-item, .cat-item, .tsc-row {
+  background: transparent;
+  /* Reset first: the base rule sets a full 1.5px box, so a bare border-bottom
+     leaves the other three edges drawn and the row still reads as a card. */
+  border: 0;
+  border-bottom: 1px solid var(--hairline);
+  border-radius: 0;
+  padding: 13px 2px;
+}
+.pending-item:last-child, .breakdown-item:last-child, .cat-item:last-child { border-bottom: 0; }
+.p-name, .b-name, .tsc-name { font-size: .875rem; font-weight: 550; }
+
+/* ── 6. CONTROLS ─────────────────────────────────────────────────────────── */
+.btn {
+  border-radius: var(--r-md);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  min-height: 44px;
+  transition: background .16s ease, border-color .16s ease, opacity .16s ease;
+}
+.btn-primary, .btn.btn-primary.btn-sm {
+  background: var(--ink);
+  color: var(--ink-fg);
+  border: 1px solid var(--ink);
+}
+@media (hover: hover) {
+  .btn-primary:hover, .btn.btn-primary.btn-sm:hover { opacity: .88; transform: none; }
+}
+.btn-secondary, .btn-sm {
+  background: transparent;
+  color: var(--text-1);
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--r-sm);
+  font-weight: 550;
+}
+@media (hover: hover) { .btn-sm:hover { background: var(--bg-subtle); border-color: var(--hairline-strong); } }
+.btn-sm.del { color: var(--red-text); }
+@media (hover: hover) { .btn-sm.del:hover { background: var(--red-soft); border-color: var(--red-text); } }
+
+input, select, textarea {
+  background: var(--bg-input);
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-md);
+  color: var(--text-1);
+  min-height: 44px;
+  transition: border-color .16s ease, background .16s ease;
+}
+input:focus, select:focus, textarea:focus {
+  background: var(--bg-card);
+  border-color: var(--ink);
+  box-shadow: none;
+  outline: none;
+}
+input::placeholder, textarea::placeholder { color: var(--text-3); }
+
+/* ── 7. NAVIGATION ───────────────────────────────────────────────────────── */
+.bottom-nav {
+  background: color-mix(in srgb, var(--bg-card) 88%, transparent);
+  -webkit-backdrop-filter: saturate(180%) blur(20px);
+  backdrop-filter: saturate(180%) blur(20px);
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-pill);
+  box-shadow: 0 8px 32px rgb(9 9 11 / .10);
+}
+[data-theme="dark"] .bottom-nav { box-shadow: 0 8px 32px rgb(0 0 0 / .45); }
+.bn-label { font-size: .625rem; font-weight: 600; letter-spacing: .01em; }
+.bn-tab { color: var(--text-3); }
+.bn-tab.active { color: var(--text-1); }
+.bn-fab { background: var(--ink); color: var(--ink-fg); box-shadow: none; }
+
+.sidebar {
+  background: color-mix(in srgb, var(--bg-card) 92%, transparent);
+  -webkit-backdrop-filter: blur(16px);
+  backdrop-filter: blur(16px);
+  border: 1px solid var(--hairline);
+  box-shadow: none;
+}
+.sidebar-item { color: var(--text-3); border-radius: var(--r-md); }
+.sidebar-item.active { background: var(--bg-subtle); color: var(--text-1); }
+
+/* ── 8. OVERLAYS ─────────────────────────────────────────────────────────── */
+.addtx-panel, .txd-panel, .import-panel, .acct-switcher-panel, .modal {
+  background: var(--bg-card);
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-xl) var(--r-xl) 0 0;
+  box-shadow: var(--sheet-shadow);
+}
+@media (min-width: 769px) {
+  .addtx-panel, .txd-panel, .import-panel, .acct-switcher-panel, .modal {
+    border-radius: var(--r-xl);
+  }
+}
+.drag-handle::before,
+.addtx-panel > .drag-handle::after { background: var(--hairline-strong); }
+
+/* ── 9. PROGRESS & CHARTS ────────────────────────────────────────────────── */
+.tsc-bar, .b-progress {
+  background: var(--bg-subtle);
+  border-radius: var(--r-pill);
+  height: 4px;
+  overflow: hidden;
+}
+.tsc-bar-fill, .b-progress-fill { border-radius: var(--r-pill); }
+
+.yearly-tbl th, .cashflow-tbl th {
+  font-size: .625rem;
+  font-weight: 650;
+  letter-spacing: .07em;
+  text-transform: uppercase;
+  color: var(--text-3);
+  border-bottom: 1px solid var(--hairline-strong);
+}
+.yearly-tbl td, .cashflow-tbl td {
+  font-size: .8125rem;
+  border-bottom: 1px solid var(--hairline);
+}
+
+/* ── 10. STATES ──────────────────────────────────────────────────────────── */
+.empty, .state-error {
+  color: var(--text-3);
+  font-size: .875rem;
+  padding: 32px 20px;
+  text-align: center;
+}
+.skel-line {
+  background: linear-gradient(90deg, var(--bg-subtle) 25%, var(--bg-hover) 37%, var(--bg-subtle) 63%);
+  background-size: 400% 100%;
+  border-radius: var(--r-sm);
+}
+
+.toast {
+  background: var(--bg-card);
+  border: 1px solid var(--hairline);
+  border-left: 3px solid var(--text-3);
+  border-radius: var(--r-md);
+  box-shadow: 0 12px 32px rgb(9 9 11 / .14);
+}
+[data-theme="dark"] .toast { box-shadow: 0 12px 32px rgb(0 0 0 / .55); }
+.toast.error   { border-left-color: var(--red-text); }
+.toast.success { border-left-color: var(--green-text); }
+
+/* ── 11. FOCUS ───────────────────────────────────────────────────────────── */
+:where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+  border-radius: var(--r-sm);
+}
+
+/* ── 12. MOBILE / PWA ────────────────────────────────────────────────────── */
+@media (max-width: 768px) {
+  .container { padding-left: 16px; padding-right: 16px; }
+  .val, .stat-card .val { font-size: 1.5rem; }
+  .stat-card { padding: 14px 16px 0; }
+}
+
+/* Safe areas — these only resolve because viewport-fit=cover is now set. */
+.bottom-nav { margin-bottom: env(safe-area-inset-bottom, 0px); }
+.addtx-panel, .txd-panel, .import-panel, .acct-switcher-panel {
+  padding-bottom: max(env(safe-area-inset-bottom, 0px), 16px);
+}
+
+/* Standalone PWA: no browser chrome, so the top needs its own breathing room. */
+@media (display-mode: standalone) {
+  .container { padding-top: max(env(safe-area-inset-top, 0px), 12px); }
+}
+
+@media (pointer: coarse) {
+  input, select, textarea { font-size: 16px; }   /* stop iOS zoom-on-focus */
+  .btn-sm { min-height: 36px; padding: 8px 14px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: .01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: .01ms !important;
+  }
+}
+
+/* ── 13. MOBILE DENSITY ──────────────────────────────────────────────────────
+   Found by measuring at 375px: each stat card rendered ~320px tall (label +
+   large figure + a fixed-height sparkline), so four of them filled the entire
+   first screen and the user had to scroll past a full viewport of summary
+   before reaching a single transaction. A ledger should show the ledger.
+
+   2-up grid, shorter sparklines, tighter type. The figure stays the largest
+   thing on the card — only the chrome around it shrinks. */
+@media (max-width: 768px) {
+  .stats-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .stat-card { padding: 12px 13px 0; border-radius: var(--r-md); }
+  .stat-card .lbl { font-size: .625rem; letter-spacing: .06em; }
+  .val, .stat-card .val { font-size: 1.25rem; letter-spacing: -0.035em; }
+  .stat-sparkline { height: 30px !important; opacity: .85; }
+
+  /* Income | Expenses pair on the first row; Balance and Pending each span.
+     Four cards in a 2-up grid would strand the third alone beside a gap —
+     the same orphan shape found at 641-768px. Spanning Balance also matches
+     the hierarchy: it is the headline figure, not a peer of the others. */
+  .stat-card.balance, .stat-card.pending { grid-column: 1 / -1; }
+  .stat-card.balance .val { font-size: 1.75rem; }
+  .stat-card.pending .val { font-size: 1.375rem; }
+  .stat-card.balance .stat-sparkline { height: 36px !important; }
+}
+
+@media (max-width: 400px) {
+  .stats-row { gap: 8px; }
+  .val, .stat-card .val { font-size: 1.125rem; }
+  .stat-card { padding: 11px 12px 0; }
+}
