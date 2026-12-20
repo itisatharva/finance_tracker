@@ -309,6 +309,7 @@ Every finding below was verified against source. Measurements are real (node/pyt
 
 | ID | Finding | Cx |
 |---|---|---|
+| MISC-3 | `/favicon.ico` 404s — the browser requests it implicitly and no file is served. Cosmetic, pre-existing, confirmed live | S |
 | NLP-1 | `2k` → 2, `1.5 lakh` → 1.5, >6-digit amounts rejected entirely | M |
 | NLP-2 | Tokenisation mismatch — `₹` kept client-side but absent from the trained vocabulary | M |
 | NLP-3 | 29 colliding classes; `SEMANTIC_GROUPS` covers only 15 (RC-12) | L |
