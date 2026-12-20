@@ -3557,6 +3557,19 @@ function renderStats() {
   });
   const income  = monthTx.filter(t=>t.type==='income').reduce((s,t)=>s+t.amount,0);
   const expense = monthTx.filter(t=>t.type==='expense').reduce((s,t)=>s+t.amount,0);
+
+  // Same elapsed days last month, so a half-finished month is not compared
+  // against a complete one.
+  const dayOfMonth = now.getDate();
+  const prev = new Date(curY, curM - 1, 1);
+  const prevTx = transactions.filter(t => {
+    const d = toDate(t.selectedDate || t.createdAt);
+    return d && d.getFullYear() === prev.getFullYear()
+             && d.getMonth() === prev.getMonth()
+             && d.getDate() <= dayOfMonth;
+  });
+  const prevIncome  = prevTx.filter(t=>t.type==='income').reduce((s,t)=>s+t.amount,0);
+  const prevExpense = prevTx.filter(t=>t.type==='expense').reduce((s,t)=>s+t.amount,0);
   const pending = pendingAmounts.reduce((s,p)=>s+p.amount,0);
   const allIncome  = transactions.filter(t=>t.type==='income').reduce((s,t)=>s+t.amount,0);
   const allExpense = transactions.filter(t=>t.type==='expense').reduce((s,t)=>s+t.amount,0);
@@ -3593,6 +3606,34 @@ function renderStats() {
       if (el.textContent !== next) el.innerHTML = next;
     });
   }
+
+  /* Deltas. Rules applied, in the skill's words:
+       "Context: every headline number answers 'compared to what?'"
+       "Deltas are coloured by meaning: lower-is-better metrics flip"
+       "Red and green never carry meaning alone"
+       "A base under ~5 reads 'was 1' in grey, never a red -100%"           */
+  const setDelta = (id, cur, base, lowerIsBetter) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    if (!base) {                       // no baseline: say so, do not invent one
+      el.textContent = '— no last month';
+      el.className = 'stat-delta neutral';
+      return;
+    }
+    const pct = ((cur - base) / base) * 100;
+    if (Math.abs(pct) < 0.5) {
+      el.textContent = 'flat vs last month';
+      el.className = 'stat-delta neutral';
+      return;
+    }
+    const up = pct > 0;
+    const good = lowerIsBetter ? !up : up;
+    el.textContent = `${up ? '▲' : '▼'} ${Math.abs(pct).toFixed(0)}% vs last month`;
+    el.className = 'stat-delta ' + (good ? 'good' : 'bad');
+    el.title = `${fmt(cur)} this month so far · ${fmt(base)} same days last month`;
+  };
+  setDelta('sIncomeDelta',  income,  prevIncome,  false);
+  setDelta('sExpenseDelta', expense, prevExpense, true);
 
   const cfEl = document.getElementById('cfStartBal');
   if (cfEl) cfEl.textContent = fmt(startingBalance);
@@ -3663,7 +3704,9 @@ function renderTopSpending() {
     const barFill = overBudget ? 'var(--red)' : color;
 
     const budgetLine = budget
-      ? `<span class="tsc-budget ${overBudget ? 'over' : ''}">${overBudget ? '⚠ ' : ''}${fmt(spent)} / ${fmt(budget)}</span>`
+      ? `<span class="tsc-budget ${overBudget ? 'over' : ''}">${fmt(spent)} / ${fmt(budget)}<span class="tsc-left">${
+            overBudget ? 'over by ' + fmt(spent - budget) : fmt(budget - spent) + ' left'
+          }</span></span>`
       : `<span class="tsc-budget">${fmt(spent)}</span>`;
 
     const barHtml = budget
@@ -4050,7 +4093,11 @@ function renderPendingList() {
 
   const hint = document.createElement('p');
   hint.className = 'pending-hint';
-  hint.textContent = 'Tap the circle when money is credited.';
+  // WORDLESS (dashboard-design): 'Zero sentences outside tooltips and
+  // empty states.' A sentence sitting under a heading reads as a paragraph in
+  // a row of numbers. The explanation moved to the heading's tooltip.
+  hint.textContent = '';
+  hint.hidden = true;
   el.appendChild(hint);
 
   pendingAmounts.forEach(p => {

@@ -189,3 +189,29 @@ Direction taken from the `ui-ux-pro-max` design system — **"Minimalism & Swiss
 ### Enforced by tests
 
 `test/theme.test.mjs` **computes** contrast ratios from the declared tokens rather than asserting a fixed number, so a palette tweak that drops below AA fails the build. It caught light `--text-3` at 4.24:1 during this work. It also pins the fill/text split, tabular numerals, hairline surfaces, the 2-up grid, load order, precaching and safe areas.
+
+
+---
+
+## Dashboard rules (`dashboard-design` skill)
+
+Applied from **abdiraimov-otabek/dashboard-design-skill**. Its *house style* is
+overridden by this project's own system, exactly as the skill directs
+("A project's own design system wins over this"). What was adopted are its
+**rules** — and the dashboard was breaking four of them.
+
+| Rule | What was wrong | Fix |
+|---|---|---|
+| **Quiet** — "bright or warm colour only on what needs attention" | All four KPI figures were coloured whether or not anything was wrong. When everything shouts, nothing is salient and the eye has nowhere to land. | Income / Expense / Balance figures go to ink. Pending keeps its warm hue — unsettled money is by definition something to act on. Transaction rows keep their hue: there colour is *categorical*, not an alarm. |
+| **Context** — "every headline number answers 'compared to what?'" | A figure and a sparkline, no baseline. Is ₹11,389 good? | A delta against the **same elapsed days** last month, with an exact-values tooltip. Not the whole of last month — the skill's trap is "a partial period compared with a full one as a red delta". |
+| **Wordless** — "zero sentences outside tooltips and empty states" | "Tap the circle when money is credited." sat under a heading, reading as a paragraph in a row of numbers. | Moved to the heading's `title`. |
+| **Goal beside the number** — "shows value, goal and what is left" | Showed `spent / budget` and stopped short of the remainder, which is the part the reader wants. | `₹4,940.00 left`, or `over by ₹X` when exceeded. |
+| **Attention lives on the data** | Over-budget was an emoji plus a colour swap. | An `OVER` chip on the row itself, legible without colour (rule 8: red/green alone is invisible to ~8% of men). |
+
+**Deltas follow meaning, not direction.** Expenses *down* renders green; income *up* renders green. Both carry ▲/▼ so the sign survives without colour. A missing baseline says "— no last month" rather than inventing a 0%.
+
+### A bug this surfaced
+
+The over-budget bar override initially did nothing: `renderTopSpending` writes the fill colour **inline** from the category's own colour, so a stylesheet rule loses. It *looked* correct only because the first budgeted category happened to be red. Verified by forcing the state on a non-red category — "Bills & Utilities" went orange → red once `!important` was added.
+
+Enforced by `test/dashboard.test.mjs`, which names each rule it checks.

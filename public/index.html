@@ -412,8 +412,8 @@ body.auth-pending .btn-settings {
     </div>
 
     <div class="stats-row">
-      <div class="stat-card income has-spark" role="button" tabindex="0" title="Add income transaction" onclick="openAddTxSheetWithType('income')" style="cursor:pointer;">  <div class="stat-top"><div class="lbl">Monthly Income</div>   <div class="val" id="sIncome"><span class="loading-spinner"></span></div></div><svg class="stat-sparkline" id="sparkIncome" preserveAspectRatio="none" xmlns="http://www.w3.org/2000/svg"></svg></div>
-      <div class="stat-card expense has-spark" role="button" tabindex="0" title="Add expense transaction" onclick="openAddTxSheetWithType('expense')" style="cursor:pointer;"> <div class="stat-top"><div class="lbl">Monthly Expenses</div>  <div class="val" id="sExpense"><span class="loading-spinner"></span></div></div><svg class="stat-sparkline" id="sparkExpense" preserveAspectRatio="none" xmlns="http://www.w3.org/2000/svg"></svg></div>
+      <div class="stat-card income has-spark" role="button" tabindex="0" title="Add income transaction" onclick="openAddTxSheetWithType('income')" style="cursor:pointer;">  <div class="stat-top"><div class="lbl">Monthly Income</div>   <div class="val" id="sIncome"><span class="loading-spinner"></span></div><div class="stat-delta neutral" id="sIncomeDelta"></div></div><svg class="stat-sparkline" id="sparkIncome" preserveAspectRatio="none" xmlns="http://www.w3.org/2000/svg"></svg></div>
+      <div class="stat-card expense has-spark" role="button" tabindex="0" title="Add expense transaction" onclick="openAddTxSheetWithType('expense')" style="cursor:pointer;"> <div class="stat-top"><div class="lbl">Monthly Expenses</div>  <div class="val" id="sExpense"><span class="loading-spinner"></span></div><div class="stat-delta neutral" id="sExpenseDelta"></div></div><svg class="stat-sparkline" id="sparkExpense" preserveAspectRatio="none" xmlns="http://www.w3.org/2000/svg"></svg></div>
       <div class="stat-card balance has-spark">         <div class="stat-top"><div class="lbl">Balance</div>          <div class="val" id="sBalance"><span class="loading-spinner"></span></div></div><svg class="stat-sparkline" id="sparkBalance" preserveAspectRatio="none" xmlns="http://www.w3.org/2000/svg"></svg></div>
       <div class="stat-card pending" role="button" tabindex="0" title="Add pending amount" onclick="openPendingSheet()" style="cursor:pointer;">           <div class="stat-top"><div class="lbl">Pending</div>          <div class="val" id="sPending"><span class="loading-spinner"></span></div><div class="pending-top-item" id="sPendingTop"></div></div><div class="pending-stat-add" id="pendingStatAdd">+ add pending</div></div>
     </div>
@@ -456,7 +456,7 @@ body.auth-pending .btn-settings {
         <!-- Pending Amounts -->
         <div class="card pending-card">
           <div class="pending-card-head">
-            <h2>Pending Amounts</h2>
+            <h2 title="Tap the circle when the money is credited">Pending Amounts</h2>
             <button class="pending-add-btn" id="btnOpenPending" aria-label="Add pending amount">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" width="18" height="18"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
             </button>

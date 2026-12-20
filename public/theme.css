@@ -419,3 +419,94 @@ input::placeholder, textarea::placeholder { color: var(--text-3); }
   .val, .stat-card .val { font-size: 1.125rem; }
   .stat-card { padding: 11px 12px 0; }
 }
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   DASHBOARD — applied from the dashboard-design skill
+   (abdiraimov-otabek/dashboard-design-skill)
+
+   Its house style is explicitly overridden by this project's own system, as
+   the skill itself directs: "A project's own design system wins over this."
+   What is adopted are its RULES, and the dashboard broke four of them.
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+/* ── QUIET ────────────────────────────────────────────────────────────────
+   "Grey and one entity hue for healthy data; bright or warm colour only on
+   what needs attention."
+
+   Every headline figure was coloured — green income, red expense, amber
+   pending — whether or not anything was wrong. When all four shout, none is
+   salient, and the reader's eye has nowhere to land. The figures go to ink;
+   colour moves to the delta, which is where the judgement actually lives.
+   Transaction rows keep their hue: there the colour is categorical (an
+   income line vs an expense line), not an alarm. */
+.stat-card.income  .val,
+.stat-card.expense .val,
+.stat-card.balance .val { color: var(--text-1); }
+
+/* Pending is the exception, and only when it is non-zero: unsettled money is
+   by definition something to act on. Zeroed out, it falls back to ink. */
+.stat-card.pending .val { color: var(--orange-text); }
+.stat-card.pending .val:empty,
+.stat-card.pending .val[data-zero="true"] { color: var(--text-1); }
+
+/* ── CONTEXT ──────────────────────────────────────────────────────────────
+   "Every headline number answers 'compared to what?' with one baseline."
+   The delta carries an arrow as well as a hue — red and green alone are
+   invisible to roughly 8% of men. */
+.stat-delta {
+  font-size: .6875rem;
+  font-weight: 600;
+  letter-spacing: -0.005em;
+  margin-top: 2px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.stat-delta.good    { color: var(--green-text); }
+.stat-delta.bad     { color: var(--red-text); }
+.stat-delta.neutral { color: var(--text-3); font-weight: 500; }
+
+/* ── GOAL BESIDE THE NUMBER ───────────────────────────────────────────────
+   "A target metric shows value, goal and what is left on one tile."
+   It showed spent / budget and stopped short of the remainder. */
+.tsc-left {
+  display: block;
+  font-size: .625rem;
+  font-weight: 600;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+  color: var(--text-3);
+  margin-top: 1px;
+}
+.tsc-budget.over .tsc-left { color: var(--red-text); }
+
+/* ── ATTENTION LIVES ON THE DATA ──────────────────────────────────────────
+   "The problem is flagged where it appears, with its action beside it."
+   Over-budget was an emoji plus a colour swap. It is now a chip on the row
+   itself, legible without colour. */
+.tsc-budget.over {
+  color: var(--red-text);
+  font-weight: 650;
+}
+.tsc-row:has(.tsc-budget.over) .tsc-name::after {
+  content: 'OVER';
+  display: inline-block;
+  margin-left: 8px;
+  padding: 1px 6px;
+  border-radius: var(--r-sm);
+  background: var(--red-soft);
+  color: var(--red-text);
+  font-size: .5625rem;
+  font-weight: 700;
+  letter-spacing: .08em;
+  vertical-align: 2px;
+}
+
+/* Non-data ink stays "just visible enough to do its job": the budget track is
+   pale, and only the fill carries weight. */
+.tsc-bar { background: var(--bg-subtle); }
+/* The fill colour is written INLINE by renderTopSpending from the category's
+   own colour, so a plain rule here loses to the inline style. It only looked
+   correct because the first budgeted category happened to be red. !important
+   is the right tool: an over-budget bar must read as a problem regardless of
+   which category it belongs to. */
+.tsc-row:has(.tsc-budget.over) .tsc-bar-fill { background: var(--red) !important; }

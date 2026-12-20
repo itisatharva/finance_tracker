@@ -60,6 +60,11 @@ const TX = [
   ['income', 'Freelance',     12000,'Logo design project',       7],
   ['expense','Food & Dining',   640,'Dinner with family',        8],
   ['expense','Other Expenses',  350,'Stationery',                9],
+  // LAST MONTH — exercises the delta baseline and an over-budget row.
+  ['expense','Food & Dining',  9200,'Groceries (last month)',     32],
+  ['expense','Transport',       900,'Cabs (last month)',          33],
+  ['income', 'Salary',        85000,'October salary',             34],
+  ['expense','Bills & Utilities',2100,'Electricity (last month)', 35],
 ].map((r, i) => {
   const [type, category, amount, description, ago] = r;
   return {
