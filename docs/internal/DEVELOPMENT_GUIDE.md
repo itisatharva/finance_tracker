@@ -95,6 +95,33 @@ caches) where failures are silent rather than loud.
 
 ---
 
+## Before you deploy
+
+`npm run verify` is necessary, not sufficient. It has passed while production
+was blank.
+
+The generated `public/firebase-config.js` is the app's single most load-bearing
+file and it is **not** in the repo, so nothing you read in a diff tells you
+whether it is correct. `test/config.test.mjs` enforces the contract, but after
+any change to `scripts/gen-firebase-config.mjs`, also do this:
+
+```bash
+npm run gen:config
+cd public && python3 -m http.server 5057 &
+npm run qa:browser
+# then load http://127.0.0.1:5057/index.html and check for exceptions
+```
+
+A signed-out load should **redirect to landing.html with no exception**. If
+`app.js` throws, you get a blank page, not an error — `body.auth-pending`
+keeps the chrome hidden and the loader fades after 6s, so the failure is
+silent and looks like a styling problem.
+
+Note the harness (`qa:harness`) stubs its own `firebaseReady`, so it will
+**not** catch a regression in the real generator. Test against `public/`.
+
+---
+
 ## Visual QA
 
 The app can be driven for real — no dependency required. Brave is Chromium, so
