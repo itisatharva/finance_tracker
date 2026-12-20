@@ -124,6 +124,13 @@ window.addDoc        = addDoc;       window.deleteDoc   = deleteDoc;
 window.query         = query;        window.orderBy     = orderBy;
 window.onSnapshot    = onSnapshot;   window.serverTimestamp = serverTimestamp;
 window.writeBatch    = writeBatch;
+// app.js gates its entire boot on this. Dropping it in the YAML-to-script
+// extraction is what took production down on 2026-12-20: app.js:166 does
+// window.firebaseReady.then(...), which threw TypeError, so body.auth-pending
+// was never removed and the page stayed blank after the loader faded.
+// test/config.test.mjs now asserts every window.* global app.js consumes is
+// emitted here.
+window.firebaseReady = Promise.resolve();
 window._authHandled  = false;
 
 const _path         = window.location.pathname;
